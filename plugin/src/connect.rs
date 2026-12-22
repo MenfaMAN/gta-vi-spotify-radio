@@ -1,0 +1,223 @@
+//! Carries out the steps of `setup` for the listener: opens the pages in their browser, takes what they
+//! copied, gives the player its key and makes the library's login. Slow steps run on threads of their own;
+//! what they came to is told on the next frame.
+
+use std::os::windows::process::CommandExt;
+use std::path::PathBuf;
+use std::process::Command;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use crate::clipboard;
+use crate::library::Library;
+use crate::setup::{self, Login, Player, Row, Step};
+use crate::soloist::{Link, Soloist};
+use crate::webapi;
+
+const NO_WINDOW: u32 = 0x0800_0000;
+/// How long the listener has to agree in the browser.
+const LOGIN_WAIT: Duration = Duration::from_secs(600);
+/// The id of the listener's app, kept beside the player so that it is asked for once.
+const CLIENT_FILE: &str = "client_id.txt";
+/// While the player's program is missing its folder is looked into this often.
+const LOOK_EVERY: Duration = Duration::from_secs(3);
+
+#[derive(Default)]
+struct Work {
+    /// The login: under way, or how the last one failed.
+    login: Option<Login>,
+    /// What a finished step has to tell the listener.
+    news: Vec<String>,
+}
+
+pub struct Connect {
+    soloist: Arc<Soloist>,
+    library: Arc<Library>,
+    /// Holds the player (`bin`, `data`), the login file and the client id.
+    folder: PathBuf,
+    login_file: PathBuf,
+    device: String,
+    client: Option<String>,
+    work: Arc<Mutex<Work>>,
+    looked_at: Instant,
+    /// `demo = yes`: everything is made out to be connected and no step does anything.
+    demo: bool,
+    log: fn(&str),
+}
+
+impl Connect {
+    pub fn new(soloist: Arc<Soloist>, library: Arc<Library>, folder: PathBuf, login_file: PathBuf, device: String, demo: bool, log: fn(&str)) -> Connect {
+        let client = std::fs::read_to_string(folder.join(CLIENT_FILE)).ok().and_then(|text| setup::client_id(&text));
+        Connect { soloist, library, folder, login_file, device, client, work: Arc::default(), looked_at: Instant::now(), demo, log }
+    }
+
+    fn player(&self) -> Player {
+        if self.demo {
+            return Player::Ready;
+        }
+        match self.soloist.link() {
+            Link::Missing(_) => Player::Missing,
+            Link::NeedsKey => Player::NeedsKey,
+            Link::Starting => Player::Starting,
+            Link::NeedsPairing => Player::NeedsPairing,
+            Link::Ready => Player::Ready,
+            Link::Down(_) => Player::Down,
+        }
+    }
+
+    fn login(&self) -> Login {
+        if self.demo {
+            return Login::Connected("you".into());
+        }
+        let work = self.work.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).login.clone();
+        match (work, self.library.user()) {
+            (Some(Login::Waiting), _) => Login::Waiting,
+            (_, Some(user)) => Login::Connected(user),
+            (Some(failed), None) => failed,
+            (None, None) if self.client.is_some() => Login::HasClient,
+            (None, None) => Login::NoClient,
+        }
+    }
+
+    /// Something is missing that only the listener can bring: the settings are where they should look.
+    /// A player that is starting, or a login under way, is no such thing.
+    pub fn wants_the_listener(&self) -> bool {
+        matches!(self.player(), Player::Missing | Player::NeedsKey | Player::NeedsPairing) || matches!(self.login(), Login::NoClient | Login::HasClient | Login::Failed(_))
+    }
+
+    /// The two account rows of the Settings page. `take` names the button that takes a row.
+    pub fn rows(&self, take: &str) -> [Row; 2] {
+        let folder = self.folder.join("bin");
+        [setup::player_row(&self.player(), take, &self.device, &folder.display().to_string()), setup::library_row(&self.login(), take)]
+    }
+
+    /// Once a frame: what steps on other threads came to, to be told to the listener.
+    pub fn frame(&mut self) -> Option<String> {
+        if self.looked_at.elapsed() >= LOOK_EVERY {
+            self.looked_at = Instant::now();
+            if self.player() == Player::Missing {
+                // The listener may have unpacked the player by now.
+                self.soloist.wake();
+            }
+        }
+        let mut work = self.work.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        (!work.news.is_empty()).then(|| work.news.remove(0))
+    }
+
+    /// The row numbered `row` (0 the player's, 1 the library's) was taken. Gives what to tell the listener.
+    pub fn take(&mut self, row: usize) -> String {
+        if self.demo {
+            return "This is the demo: nothing to connect".to_string();
+        }
+        let copied = clipboard::text();
+        let step = if row == 0 { setup::player_step(&self.player(), copied.as_deref()) } else { setup::library_step(&self.login(), copied.as_deref()) };
+        (self.log)(&format!(
+            "Spotify: settings: {} row taken: {}",
+            if row == 0 { "the player's" } else { "the library's" },
+            // Never what was copied: a key is among it.
+            match &step {
+                Step::Nothing(why) => why,
+                Step::DownloadPlayer => "the player's download is opened",
+                Step::OpenKeyPage => "the key page is opened",
+                Step::TakeKey(_) => "a copied key is given to the player",
+                Step::OpenAppPage => "the developer page is opened",
+                Step::TakeClient(_) => "a copied client id is taken",
+                Step::LogIn => "the login is opened",
+            }
+        ));
+        match step {
+            Step::Nothing(why) => why.to_string(),
+            Step::DownloadPlayer => {
+                let folder = self.folder.join("bin");
+                let _ = std::fs::create_dir_all(&folder);
+                let _ = Command::new("explorer").arg(&folder).spawn();
+                open(setup::PLAYER_DOWNLOAD);
+                "The download and the folder are open: unpack the player there".to_string()
+            }
+            Step::OpenKeyPage => {
+                open(setup::KEY_PAGE);
+                "The key page is open in your browser: copy your key there".to_string()
+            }
+            Step::TakeKey(key) => {
+                // The key does not stay on the clipboard for the next paste.
+                clipboard::clear();
+                let (soloist, work) = (self.soloist.clone(), self.work.clone());
+                std::thread::spawn(move || {
+                    let said = match soloist.save_key(&key) {
+                        Ok(()) => "The key is saved: the player starts".to_string(),
+                        Err(why) => format!("The key was not saved: {why}"),
+                    };
+                    work.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).news.push(said);
+                });
+                "The key is taken".to_string()
+            }
+            Step::OpenAppPage => {
+                open(setup::APP_PAGE);
+                "Spotify's developer page is open in your browser".to_string()
+            }
+            Step::TakeClient(id) => {
+                let _ = std::fs::write(self.folder.join(CLIENT_FILE), &id);
+                self.client = Some(id);
+                self.log_in()
+            }
+            Step::LogIn => self.log_in(),
+        }
+    }
+
+    fn log_in(&mut self) -> String {
+        let Some(client) = self.client.clone() else {
+            return "Copy your app's Client ID first".to_string();
+        };
+        let mut work = self.work.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if work.login == Some(Login::Waiting) {
+            return "Agree in your browser".to_string();
+        }
+        work.login = Some(Login::Waiting);
+        drop(work);
+        let (work, library, file, log) = (self.work.clone(), self.library.clone(), self.login_file.clone(), self.log);
+        std::thread::spawn(move || {
+            let done = webapi::login(&client, &file, LOGIN_WAIT, open);
+            let mut work = work.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            match done {
+                Ok(user) => {
+                    library.connect(&file);
+                    work.login = None;
+                    work.news.push(format!("The library of {user} is connected"));
+                }
+                Err(why) => {
+                    log(&format!("Spotify: settings: the login did not work: {why}"));
+                    work.login = Some(Login::Failed(short(&why)));
+                    work.news.push("The login did not work".to_string());
+                }
+            }
+        });
+        "Spotify is open in your browser: agree there".to_string()
+    }
+}
+
+/// Opens an address in the listener's browser.
+fn open(address: &str) {
+    let _ = Command::new("rundll32").args(["url.dll,FileProtocolHandler", address]).creation_flags(NO_WINDOW).spawn();
+}
+
+/// Why something failed, short enough for a row: its first sentence, without a full stop.
+fn short(why: &str) -> String {
+    let first = why.split(['.', ':', '\n']).next().unwrap_or(why).trim();
+    let mut text: String = first.chars().take(70).collect();
+    if let Some(letter) = text.get_mut(..1) {
+        letter.make_ascii_uppercase();
+    }
+    if text.is_empty() { "Spotify did not answer".to_string() } else { text }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failure_is_said_in_a_few_words() {
+        assert_eq!(short("the port is taken: another login waits. Close it"), "The port is taken");
+        assert_eq!(short(""), "Spotify did not answer");
+        assert_eq!(short(&"x".repeat(200)).len(), 70);
+    }
+}

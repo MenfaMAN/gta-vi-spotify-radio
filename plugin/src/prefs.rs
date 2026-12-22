@@ -1,0 +1,166 @@
+//! What the listener sets for the Spotify station on its Settings page in the radio menu: kept in a file
+//! of its own in the plugin's folder, so that installing the plugin again does not undo it.
+
+use std::path::Path;
+
+pub type Color = [u8; 4];
+
+/// Decibels the station is louder than the game's own level.
+pub const BOOSTS: [(&str, f32); 4] = [("Off", 0.0), ("+3 dB", 3.0), ("+6 dB", 6.0), ("+9 dB", 9.0)];
+/// How much of the game shows through the panel: the name, and how solid its ground is (of 255).
+pub const GLASS: [(&str, u8); 4] = [("Solid", 245), ("Tinted", 205), ("Glass", 150), ("Clear", 100)];
+/// The colour of what is chosen, playing or on.
+pub const ACCENTS: [(&str, Color); 6] = [
+    ("Green", [30, 215, 96, 255]),
+    ("Blue", [70, 160, 255, 255]),
+    ("Pink", [255, 110, 180, 255]),
+    ("Orange", [255, 150, 30, 255]),
+    ("Gold", [245, 200, 40, 255]),
+    ("White", [236, 236, 236, 255]),
+];
+/// A trigger kept down: whether it walks on by itself, after how many milliseconds and then how often.
+pub const REPEATS: [(&str, Option<(u64, u64)>); 3] = [("Off", None), ("Slow", Some((700, 280))), ("Fast", Some((450, 130)))];
+/// The rows of the page that are settings, in order (the account's rows come before them).
+pub const ROWS: usize = 5;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Prefs {
+    pub subtitles: bool,
+    pub boost: usize,
+    pub glass: usize,
+    pub accent: usize,
+    pub repeat: usize,
+}
+
+/// One row of the page: what it is called, what it is set to, and what it is for.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Row {
+    pub title: &'static str,
+    pub value: &'static str,
+    pub about: &'static str,
+    /// The colours to choose from, when the row is one of colours.
+    pub colours: bool,
+}
+
+impl Prefs {
+    /// What holds before the listener set anything: `subtitles` and `gain` are the settings file's.
+    pub fn first(subtitles: bool, gain: f32) -> Prefs {
+        let boost = (0..BOOSTS.len()).min_by(|a, b| (BOOSTS[*a].1 - gain).abs().total_cmp(&(BOOSTS[*b].1 - gain).abs())).unwrap_or(0);
+        Prefs { subtitles, boost, glass: 2, accent: 0, repeat: 1 }
+    }
+
+    /// What the listener set, from `file`; what it does not say stays as in `first`.
+    pub fn load(file: &Path, first: Prefs) -> Prefs {
+        let mut prefs = first;
+        for line in std::fs::read_to_string(file).unwrap_or_default().lines() {
+            let Some((name, value)) = line.split_once('=') else {
+                continue;
+            };
+            let value = value.trim();
+            let among = |names: &[&str]| names.iter().position(|name| name.eq_ignore_ascii_case(value));
+            match name.trim() {
+                "subtitles" => prefs.subtitles = value == "on",
+                "boost" => prefs.boost = among(&BOOSTS.map(|(name, _)| name)).unwrap_or(prefs.boost),
+                "glass" => prefs.glass = among(&GLASS.map(|(name, _)| name)).unwrap_or(prefs.glass),
+                "accent" => prefs.accent = among(&ACCENTS.map(|(name, _)| name)).unwrap_or(prefs.accent),
+                "repeat" => prefs.repeat = among(&REPEATS.map(|(name, _)| name)).unwrap_or(prefs.repeat),
+                _ => {}
+            }
+        }
+        prefs
+    }
+
+    pub fn save(&self, file: &Path) -> bool {
+        let text = format!(
+            "subtitles = {}\nboost = {}\nglass = {}\naccent = {}\nrepeat = {}\n",
+            if self.subtitles { "on" } else { "off" },
+            BOOSTS[self.boost].0,
+            GLASS[self.glass].0,
+            ACCENTS[self.accent].0,
+            REPEATS[self.repeat].0
+        );
+        std::fs::write(file, text).is_ok()
+    }
+
+    pub fn rows(&self) -> [Row; ROWS] {
+        let row = |title, value, about| Row { title, value, about, colours: false };
+        [
+            row("Podcast subtitles", if self.subtitles { "On" } else { "Off" }, "The words of an episode on the game's subtitle line, when you have a subtitle file for it."),
+            row("Volume boost", BOOSTS[self.boost].0, "Spotify plays quieter than the game's own stations: this makes up for it."),
+            row("Panel", GLASS[self.glass].0, "How much of the game shows through this panel."),
+            Row { title: "Colour", value: ACCENTS[self.accent].0, about: "The colour of what is chosen, playing or switched on.", colours: true },
+            row("Held trigger", REPEATS[self.repeat].0, "Whether a trigger kept down walks on through the library, and how fast."),
+        ]
+    }
+
+    /// The row numbered `row` was taken: it goes to its next value. Gives what to tell the listener.
+    pub fn step(&mut self, row: usize) -> Option<String> {
+        match row {
+            0 => self.subtitles = !self.subtitles,
+            1 => self.boost = (self.boost + 1) % BOOSTS.len(),
+            2 => self.glass = (self.glass + 1) % GLASS.len(),
+            3 => self.accent = (self.accent + 1) % ACCENTS.len(),
+            4 => self.repeat = (self.repeat + 1) % REPEATS.len(),
+            _ => return None,
+        }
+        let rows = self.rows();
+        Some(format!("{}: {}", rows[row].title, rows[row].value))
+    }
+
+    pub fn gain(&self) -> f32 {
+        BOOSTS[self.boost].1
+    }
+
+    pub fn ground(&self) -> u8 {
+        GLASS[self.glass].1
+    }
+
+    pub fn colour(&self) -> Color {
+        ACCENTS[self.accent].1
+    }
+
+    pub fn repeat(&self) -> Option<(u64, u64)> {
+        REPEATS[self.repeat].1
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_was_set_is_kept_and_read_back_and_a_spoilt_file_changes_nothing() {
+        let first = Prefs::first(true, 3.0);
+        assert_eq!(first, Prefs { subtitles: true, boost: 1, glass: 2, accent: 0, repeat: 1 });
+        assert_eq!(Prefs::first(false, 10.0).boost, 3);
+        let file = std::env::temp_dir().join(format!("radio-prefs-{}.txt", std::process::id()));
+        let _ = std::fs::remove_file(&file);
+        assert_eq!(Prefs::load(&file, first), first);
+        let mut prefs = first;
+        for row in 0..ROWS {
+            assert!(prefs.step(row).is_some());
+        }
+        assert_eq!(prefs.step(ROWS), None);
+        assert_eq!(prefs, Prefs { subtitles: false, boost: 2, glass: 3, accent: 1, repeat: 2 });
+        assert!(prefs.save(&file));
+        assert_eq!(Prefs::load(&file, first), prefs);
+        std::fs::write(&file, "accent = Purple\nboost\nglass = solid\nsomething = else\n").unwrap();
+        assert_eq!(Prefs::load(&file, first), Prefs { glass: 0, ..first });
+        let _ = std::fs::remove_file(&file);
+    }
+
+    #[test]
+    fn every_value_comes_round_again_and_is_said() {
+        let mut prefs = Prefs::first(true, 0.0);
+        assert_eq!(prefs.step(1).as_deref(), Some("Volume boost: +3 dB"));
+        assert_eq!((prefs.gain(), prefs.ground(), prefs.colour(), prefs.repeat()), (3.0, 150, ACCENTS[0].1, Some((700, 280))));
+        for _ in 0..ACCENTS.len() {
+            prefs.step(3);
+        }
+        assert_eq!(prefs.accent, 0);
+        assert_eq!(prefs.step(4).as_deref(), Some("Held trigger: Fast"));
+        assert_eq!(prefs.step(4).as_deref(), Some("Held trigger: Off"));
+        assert_eq!(prefs.repeat(), None);
+        assert!(prefs.rows().iter().all(|row| row.about.ends_with('.')) && prefs.rows()[3].colours);
+    }
+}

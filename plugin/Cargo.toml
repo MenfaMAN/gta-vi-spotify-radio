@@ -1,0 +1,47 @@
+[package]
+name = "spotify_radio"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+authors = ["mat.nikola", "the authors of ViceRadio"]
+publish = false
+description = "Spotify on GTA VI's car radio, with your library under the radio menu. Game layer forked from ViceRadio."
+
+[lib]
+name = "spotify_radio"
+crate-type = ["cdylib", "rlib"]
+
+
+[[bin]]
+name = "solcheck"
+path = "src/bin/solcheck.rs"
+
+[[bin]]
+name = "spauth"
+path = "src/bin/spauth.rs"
+
+[[bin]]
+name = "uishot"
+path = "src/bin/uishot.rs"
+
+[dependencies]
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+flate2 = "1"
+serde_json = "1"
+ureq = { version = "3", default-features = false, features = ["native-tls"] }
+sha2 = "0.10"
+getrandom = "0.3"
+fontdue = "0.9"
+tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+wasapi = "0.28"
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Media_Audio",
+    "Win32_Security",
+    "Win32_System_Com",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }
+
+[profile.release]
+panic = "abort"

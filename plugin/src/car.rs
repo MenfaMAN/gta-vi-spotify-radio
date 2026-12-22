@@ -1,0 +1,460 @@
+//! The Spotify station in the game: its lines on the radio menu, the pad and the keys while it is tuned in,
+//! and the subtitle line. The sound and the link to Spotify are `soloist`.
+
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+
+use crate::browse::{Asked, Browser, Key, SETTINGS};
+use crate::chord::{Asked as Pressed, Chord};
+use crate::config::Config;
+use crate::connect::Connect;
+use crate::cues::{self, Cue};
+use crate::audio::RATE;
+use crate::keys::{self, Keyboard};
+use crate::paint::clock;
+use crate::covers::Covers;
+use crate::larp::sprite::Picture;
+use crate::library::{Library, Source};
+use crate::plugin::{FIRST, LINE, RADIO, SPOTIFY_GAIN, SPOTIFY_TUNED};
+use crate::prefs::{self, Prefs};
+use crate::screen::{self, HEIGHT, Hints, Look, Screen, WIDTH};
+use crate::soloist::{Link, Now, Soloist};
+use crate::{folder, larp, subtitles, vicehook};
+
+const UPDATE_EVERY: Duration = Duration::from_millis(100);
+const SAID_FOR: Duration = Duration::from_millis(2200);
+const LINE_SHORTEST: f64 = 300.0;
+const LINE_LONGEST: f64 = 30_000.0;
+/// Debug: a file with `spotify` in it tunes the car in to this station.
+const TUNE_FILE: &str = "tune.txt";
+/// Letters of the song's name on the radio menu's own line: more would wrap into the panel.
+const TITLE_LETTERS: usize = 40;
+/// The rows of the settings that are the account's: the player's and the library's.
+const ACCOUNT_ROWS: usize = 2;
+
+pub struct Car {
+    hash: u32,
+    soloist: Arc<Soloist>,
+    library: Arc<Library>,
+    /// Where the listener is in the library, under the radio menu.
+    browser: Browser,
+    /// None when nothing can be painted (the PC has none of the fonts): the radio menu's lines remain.
+    screen: Option<Screen>,
+    /// The pictures the game holds of the screen's layers, and which painting of each it has.
+    pictures: [Option<(Picture, u32)>; 2],
+    /// The radio menu was open on this station at the last frame.
+    shown: bool,
+    /// A trigger held down, and when it next counts again.
+    repeat: Option<(bool, Instant)>,
+    subtitles: bool,
+    can_say: bool,
+    tuned: bool,
+    updated_at: Option<Instant>,
+    /// What the radio menu's lines were last written for.
+    named: Option<(String, bool, bool, Link)>,
+    chord: Chord,
+    /// What was last seen playing, to say what comes next.
+    seen: Option<(String, bool)>,
+    said_until: Option<Instant>,
+    cues: (String, Vec<Cue>),
+    line: Option<usize>,
+    handle: u32,
+    /// `demo = yes`: what is made out to be playing, and since when it has run on from its place.
+    demo: Option<(Now, Instant)>,
+    /// The account's side of the settings: what is connected, and the steps to connect the rest.
+    connect: Connect,
+    /// The radio menu was open on the station once since the game started.
+    landed: bool,
+    /// Debug: the last key pressed was one that stands in for a button of the pad.
+    stood_in: bool,
+    /// What was just done, said at the foot of the panel until then.
+    toast: Option<(String, Instant)>,
+    /// What the listener set on the settings, and the file it is kept in.
+    prefs: Prefs,
+    prefs_file: std::path::PathBuf,
+}
+
+impl Car {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(hash: u32, soloist: Arc<Soloist>, library: Arc<Library>, covers: Arc<Covers>, can_say: bool, demo: bool, connect: Connect, prefs: Prefs, prefs_file: std::path::PathBuf) -> Car {
+        let screen = Screen::new(covers);
+        if screen.is_none() {
+            vicehook::log("Spotify: none of the fonts we draw with is on this PC: no library on screen, only the radio menu's lines");
+        }
+        // Asked for now, the lists are there when the radio menu is first opened.
+        for source in [Source::Playlists, Source::Shows, Source::Albums] {
+            library.get(&source);
+        }
+        let browser = Browser::on(0, ACCOUNT_ROWS + prefs::ROWS);
+        SPOTIFY_GAIN.store(prefs.gain().to_bits(), Ordering::SeqCst);
+        Car { hash, soloist, library, browser, screen, pictures: [None; 2], shown: false, repeat: None, subtitles: prefs.subtitles, can_say, tuned: false, updated_at: None, named: None, chord: Chord::default(), seen: None, said_until: None, cues: Default::default(), line: None, handle: 0, demo: demo.then(|| (crate::demo::first(), Instant::now())), connect, landed: false, stood_in: false, toast: None, prefs, prefs_file }
+    }
+
+    /// What plays right now: what Spotify says, or in the demo what is made out to play.
+    fn now(&self) -> Now {
+        match &self.demo {
+            Some((now, since)) if !now.paused => Now { seconds: (now.seconds + since.elapsed().as_secs_f64()) % now.length.max(1.0), ..now.clone() },
+            Some((now, _)) => now.clone(),
+            None => self.soloist.now(),
+        }
+    }
+
+    /// One frame of the game.
+    pub fn frame(&mut self, keyboard: &Keyboard, config: &Config) {
+        let now = self.now();
+        let wheel_held = keyboard.menu();
+        if self.updated_at.is_none_or(|at| at.elapsed() >= UPDATE_EVERY) {
+            self.updated_at = Some(Instant::now());
+            self.update(config, &now, wheel_held);
+        }
+        for uri in self.library.take_not_started() {
+            self.soloist.play(&uri);
+        }
+        let shown = wheel_held && self.tuned;
+        if shown != self.shown {
+            self.shown = shown;
+            vicehook::log(if shown { "Spotify: the radio menu is open on the station: the library is shown" } else { "Spotify: the library is put away" });
+            if shown {
+                // The first time, with something missing only the listener can bring: the settings, where
+                // the account is connected. Later they are where they were.
+                if !std::mem::replace(&mut self.landed, true) && self.connect.wants_the_listener() {
+                    self.browser = Browser::on(SETTINGS, ACCOUNT_ROWS + prefs::ROWS);
+                    vicehook::log("Spotify: settings: something is not connected yet: the menu opens on the settings");
+                }
+                self.browser.rest(&self.library);
+            }
+        }
+        let said = self.act(keyboard, config, wheel_held);
+        let news = self.connect.frame().or_else(|| self.take_news(&now, config));
+        if let Some(text) = said.or(news) {
+            // With the panel up it is said at the panel's foot: the game's subtitle line lies across it.
+            if shown && self.screen.is_some() {
+                self.toast = Some((text, Instant::now() + SAID_FOR));
+            } else {
+                self.say(&text);
+            }
+        }
+        if shown {
+            self.show(keyboard, config, &now);
+        } else {
+            self.toast = None;
+        }
+        self.lines(config, &self.now());
+    }
+
+    /// Notes whether the car is tuned in to the station and keeps its two lines on the radio menu.
+    fn update(&mut self, config: &Config, now: &Now, wheel_held: bool) {
+        if config.debug
+            && let Ok(asked) = std::fs::read_to_string(folder::data().join(TUNE_FILE))
+        {
+            let _ = std::fs::remove_file(folder::data().join(TUNE_FILE));
+            if asked.trim() == "spotify" {
+                vicehook::log(&format!("debug: tuning the car in to Spotify: {}", larp::tune_in(self.hash)));
+                // A test begins where a listener begins: on the first kind, nothing opened.
+                self.browser = Browser::on(0, ACCOUNT_ROWS + prefs::ROWS);
+            }
+        }
+        let Ok(radio) = RADIO.lock() else {
+            return;
+        };
+        let Some(radio) = radio.as_ref() else {
+            return;
+        };
+        let tuned = radio.tuned() == Some(self.hash);
+        if tuned != self.tuned {
+            self.tuned = tuned;
+            SPOTIFY_TUNED.store(tuned, Ordering::SeqCst);
+            vicehook::log(if tuned { "Spotify: tuned in" } else { "Spotify: tuned out" });
+        }
+        let link = if self.demo.is_some() { Link::Ready } else { self.soloist.link() };
+        // The menu reads its lines when it opens: they are written again then.
+        let named = Some((now.uri.clone(), now.paused, wheel_held, link.clone()));
+        if self.named == named {
+            return;
+        }
+        let first = match &link {
+            Link::Ready if now.uri.is_empty() => "Pick something to play".to_string(),
+            // One line at most: the panel under the menu says the rest.
+            Link::Ready => now.title.chars().take(TITLE_LETTERS).collect(),
+            Link::Starting => "Starting Spotify".to_string(),
+            Link::NeedsPairing => format!("Pick {} once in the Spotify app's device list", config.spotify_device),
+            Link::Missing(_) => "Set up the Spotify player in Settings".to_string(),
+            Link::NeedsKey => "Give Spotify its key in Settings".to_string(),
+            Link::Down(_) => "Spotify is not answering".to_string(),
+        };
+        // What the buttons do is said in the panel; without one (no font), who it is by.
+        let second = if self.screen.is_some() { " ".to_string() } else { now.by.clone() };
+        if radio.show_song(self.hash, &cues::clean(&first), &second) {
+            self.named = named;
+        }
+    }
+
+    /// Has the game draw the panel under the radio menu.
+    fn show(&mut self, keyboard: &Keyboard, config: &Config, now: &Now) {
+        let Some(screen) = &mut self.screen else {
+            return;
+        };
+        let mut hints = if keyboard.pad() || self.stood_in {
+            Hints::pad()
+        } else {
+            let pair = |first: u32, second: u32| [keys::label(first), keys::label(second)];
+            Hints { moves: pair(config.back, config.forward), take: keys::label(config.play_pause), back: keys::label(config.panel), hold: Default::default(), track: pair(config.previous, config.next), volume: pair(config.volume_down, config.volume_up), said: String::new() }
+        };
+        hints.said = self.toast.as_ref().filter(|(_, until)| Instant::now() < *until).map(|(text, _)| text.clone()).unwrap_or_default();
+        // The settings' rows are put together only while they are in view.
+        let lines = if self.browser.tab == SETTINGS { screen::lines(&self.connect.rows(&hints.take), &self.prefs) } else { Vec::new() };
+        let sprites = screen.panel(&self.browser, &self.library, now, &hints, &lines, Look::of(&self.prefs));
+        for (layer, held) in screen.layers.iter().zip(&mut self.pictures) {
+            if held.is_none_or(|(_, version)| version != layer.version) {
+                let started = Instant::now();
+                let picture = Picture::set(layer.name, layer.canvas.width, layer.canvas.height, &layer.canvas.pixels);
+                if config.debug {
+                    vicehook::log(&format!("Spotify: {} of {} x {} given to the game in {:.1} ms: {}", layer.name, layer.canvas.width, layer.canvas.height, started.elapsed().as_secs_f64() * 1000.0, picture.is_some()));
+                }
+                *held = picture.map(|picture| (picture, layer.version));
+            }
+        }
+        // The panel is laid out for 16 to 9: on a wider game it keeps its shape in the middle.
+        let shape = keys::game_shape() / (WIDTH / HEIGHT);
+        let (across, down) = if shape >= 1.0 { (1.0 / shape, 1.0) } else { (1.0, shape) };
+        for sprite in sprites {
+            let Some((picture, _)) = self.pictures[sprite.layer] else {
+                continue;
+            };
+            let [x, y, w, h] = sprite.area;
+            larp::sprite::draw(picture, [0.5 + (x / WIDTH - 0.5) * across, 0.5 + (y / HEIGHT - 0.5) * down, w / WIDTH * across, h / HEIGHT * down], sprite.color, sprite.part);
+        }
+    }
+
+    /// One press in the library: gives what to tell the listener.
+    fn press(&mut self, key: Key, config: &Config) -> Option<String> {
+        let asked = self.browser.press(key, &self.library);
+        if let Asked::Setting(row) = asked {
+            return self.set(row);
+        }
+        if self.demo.is_some() {
+            // Nothing is asked of Spotify: what is made out to play follows the press.
+            let now = self.now();
+            let (playing, since) = self.demo.as_mut()?;
+            let (next, said) = match asked {
+                Asked::Play { uri, title, .. } => (Now { shuffle: now.shuffle, ..crate::demo::playing(&uri)? }, format!("Playing {title}")),
+                Asked::Shuffle => {
+                    let on = !now.shuffle;
+                    (Now { shuffle: on, ..now }, format!("Shuffle {}", if on { "on" } else { "off" }))
+                }
+                Asked::Pause => {
+                    let next = Now { paused: !now.paused, ..now };
+                    let said = format!("{}  -  {}", if next.paused { "Paused" } else { "Playing" }, place(&next));
+                    (next, said)
+                }
+                Asked::Nothing | Asked::Setting(_) => return None,
+            };
+            (*playing, *since) = (next, Instant::now());
+            return Some(said);
+        }
+        match asked {
+            Asked::Play { uri, context, title } => {
+                vicehook::log(&format!("Spotify: picked {title} ({uri}){}", context.as_ref().map(|context| format!(" in {context}")).unwrap_or_default()));
+                if context.is_some_and(|context| self.library.play_in(&context, &uri, &config.spotify_device)) {
+                    self.soloist.started();
+                } else {
+                    self.soloist.play(&uri);
+                }
+                Some(format!("Playing {title}"))
+            }
+            Asked::Shuffle => Some(match self.soloist.toggle_shuffle() {
+                Some(on) => format!("Shuffle {}", if on { "on" } else { "off" }),
+                None => "No shuffle for what is playing".to_string(),
+            }),
+            Asked::Pause => {
+                let paused = self.soloist.toggle_pause();
+                Some(format!("{}  -  {}", if paused { "Paused" } else { "Playing" }, place(&self.soloist.now())))
+            }
+            Asked::Nothing | Asked::Setting(_) => None,
+        }
+    }
+
+    /// The row of the settings numbered `row` was taken: a step of the account, or a setting's next value.
+    fn set(&mut self, row: usize) -> Option<String> {
+        if row < ACCOUNT_ROWS {
+            return Some(self.connect.take(row));
+        }
+        let said = self.prefs.step(row - ACCOUNT_ROWS)?;
+        if !self.prefs.save(&self.prefs_file) {
+            vicehook::log(&format!("Spotify: settings: could not be written to {}", self.prefs_file.display()));
+        }
+        vicehook::log(&format!("Spotify: settings: {said}"));
+        self.subtitles = self.prefs.subtitles;
+        if !self.subtitles && self.said_until.is_none() {
+            self.take_off();
+            self.line = None;
+        }
+        SPOTIFY_GAIN.store(self.prefs.gain().to_bits(), Ordering::SeqCst);
+        Some(said)
+    }
+
+    /// The pad in the radio menu held open on the station, and the keys: gives what to tell the listener.
+    fn act(&mut self, keyboard: &Keyboard, config: &Config, wheel_held: bool) -> Option<String> {
+        if !self.tuned {
+            self.chord.clear();
+            self.repeat = None;
+            // The key that tunes the car in, when this is the station it goes to.
+            let asked = keyboard.fresh().contains(&config.tune_in) && FIRST.load(Ordering::SeqCst) == self.hash;
+            return (asked && !larp::tune_in(self.hash)).then(|| format!("{}: get in a vehicle with a radio first", config.spotify_name));
+        }
+        let soloist = self.soloist.clone();
+        let seek = |forward: bool| {
+            soloist.seek_by(if forward { config.seek_seconds } else { -config.seek_seconds });
+            format!("{}{} s  -  {}", if forward { '+' } else { '-' }, config.seek_seconds, time(&soloist.now()))
+        };
+        let skip = |forward: bool| {
+            soloist.skip(forward);
+            (if forward { "Next" } else { "Previous" }).to_string()
+        };
+        let volume = |up: bool| format!("Volume {}", soloist.step_volume(up));
+        let mut said = None;
+        for key in keyboard.fresh() {
+            let key = *key;
+            if key == config.previous || key == config.next {
+                said = Some(skip(key == config.next));
+            } else if key == config.volume_down || key == config.volume_up {
+                said = Some(volume(key == config.volume_up));
+            } else if wheel_held && (key == config.back || key == config.forward) {
+                // With the menu open the keys that move through a song move through the library.
+                said = self.press(if key == config.forward { Key::Next } else { Key::Previous }, config);
+            } else if wheel_held && (key == config.play_pause || key == config.panel) {
+                said = self.press(if key == config.panel { Key::Back } else { Key::Take }, config);
+            } else if key == config.play_pause {
+                let paused = soloist.toggle_pause();
+                said = Some(format!("{}  -  {}", if paused { "Paused" } else { "Playing" }, place(&soloist.now())));
+            } else if key == config.back || key == config.forward {
+                said = Some(seek(key == config.forward));
+            }
+        }
+        if !wheel_held {
+            self.chord.clear();
+            self.repeat = None;
+            return said;
+        }
+        // Debug: the keys that stand in for the pad's buttons are named as the pad's, as a listener
+        // with a pad sees them.
+        if config.debug && !keyboard.fresh().is_empty() {
+            self.stood_in = keyboard.fresh().iter().all(|key| [keys::SPACE, 0x46, 0x55, 0x4F].contains(key));
+        }
+        for asked in self.chord.read(keyboard, config.debug) {
+            vicehook::log(&format!("Spotify: pad: {asked:?}"));
+            said = match asked {
+                Pressed::Trigger { with: Some(keys::PAD_X), up } => Some(skip(up)),
+                Pressed::Trigger { with: Some(_), up } => Some(volume(up)),
+                Pressed::Trigger { with: None, up } => {
+                    self.repeat = self.prefs.repeat().map(|(after, _)| (up, Instant::now() + Duration::from_millis(after)));
+                    self.press(if up { Key::Next } else { Key::Previous }, config)
+                }
+                Pressed::Tap(keys::PAD_X) => self.press(Key::Take, config),
+                Pressed::Tap(_) => self.press(Key::Back, config),
+            };
+        }
+        // A trigger kept down walks on through the library.
+        let down = |key: u32, stand_in: u32| keyboard.is_down(key) || (config.debug && keyboard.is_down(stand_in));
+        let (lt, rt) = (down(keys::PAD_LT, 0x55), down(keys::PAD_RT, 0x4F));
+        let with_button = keyboard.is_down(keys::PAD_X) || keyboard.is_down(keys::PAD_Y);
+        self.repeat = self.repeat.filter(|(up, _)| !with_button && if *up { rt && !lt } else { lt && !rt });
+        if let Some((up, at)) = self.repeat
+            && Instant::now() >= at
+        {
+            self.repeat = self.prefs.repeat().map(|(_, every)| (up, Instant::now() + Duration::from_millis(every)));
+            self.press(if up { Key::Next } else { Key::Previous }, config);
+        }
+        said
+    }
+
+    /// What the listener is told without having pressed anything: just tuned in, or the next item began.
+    fn take_news(&mut self, now: &Now, config: &Config) -> Option<String> {
+        let state = Some((now.uri.clone(), self.tuned));
+        let before = std::mem::replace(&mut self.seen, state.clone())?;
+        if !self.tuned || Some(&before) == state.as_ref() || now.uri.is_empty() {
+            return None;
+        }
+        let (uri, tuned) = before;
+        if !tuned {
+            return Some(format!("{}  -  {}", config.spotify_name, place(now)));
+        }
+        (uri != now.uri).then(|| place(now))
+    }
+
+    fn say(&mut self, text: &str) {
+        if !self.can_say {
+            vicehook::notify(text);
+            return;
+        }
+        self.take_off();
+        self.handle = larp::subtitle::show(&cues::clean(text), SAID_FOR.as_millis() as u32);
+        LINE.store(self.handle, Ordering::SeqCst);
+        self.said_until = Some(Instant::now() + SAID_FOR);
+    }
+
+    /// A podcast episode the listener has a subtitle file for gets its lines on the game's subtitle line,
+    /// timed by where Spotify is.
+    fn lines(&mut self, config: &Config, now: &Now) {
+        if self.said_until.is_some_and(|until| Instant::now() < until) {
+            return;
+        }
+        if self.said_until.take().is_some() {
+            self.take_off();
+        }
+        // Under the panel an episode's lines would lie across its foot: they wait until it is put away.
+        if !self.subtitles || (self.shown && self.screen.is_some()) {
+            self.take_off();
+            return;
+        }
+        if self.cues.0 != now.uri {
+            let file = if now.episode { subtitles::file(&config.subtitles_folder, &now.by, &now.title) } else { None };
+            let lines = if self.demo.is_some() { crate::demo::cues(now) } else { file.as_deref().map(cues::load).unwrap_or_default() };
+            if !lines.is_empty() {
+                vicehook::log(&format!("Spotify: {} subtitle lines for {}{}", lines.len(), now.title, file.map(|file| format!(", from {}", file.display())).unwrap_or_default()));
+            }
+            self.cues = (now.uri.clone(), lines);
+            self.take_off();
+        }
+        if !(self.tuned && now.heard && !now.paused) || self.cues.1.is_empty() {
+            self.take_off();
+            return;
+        }
+        let behind = f64::from(larp::buffered(self.hash)) / RATE as f64 + config.subtitle_delay / 1000.0;
+        let at = ((now.seconds - behind).max(0.0) * 1000.0) as u64;
+        let due = cues::at(&self.cues.1, at);
+        if due == self.line {
+            return;
+        }
+        self.take_off();
+        if let Some(cue) = due.and_then(|due| self.cues.1.get(due)) {
+            let shown = ((cue.end - at) as f64).clamp(LINE_SHORTEST, LINE_LONGEST);
+            let named = !config.speaker.is_empty() && (config.speaker_always || larp::subtitle::speaker_names());
+            self.handle = if named { larp::subtitle::show_spoken(&config.speaker, &config.speaker_color, &cue.text, shown as u32) } else { larp::subtitle::show(&cue.text, shown as u32) };
+            LINE.store(self.handle, Ordering::SeqCst);
+            if config.debug {
+                vicehook::log(&format!("Spotify: line at {:.2}s for {:.0} ms, handle {}: {}", at as f64 / 1000.0, shown, self.handle, cue.text));
+            }
+        }
+        self.line = due;
+    }
+
+    fn take_off(&mut self) {
+        if self.handle != 0 {
+            larp::subtitle::clear(&mut self.handle);
+            LINE.store(0, Ordering::SeqCst);
+        }
+        self.line = None;
+    }
+}
+
+/// "Tame Impala  -  Let It Happen"
+fn place(now: &Now) -> String {
+    if now.by.is_empty() { now.title.clone() } else { format!("{}  -  {}", now.by, now.title) }
+}
+
+/// "1:02 / 7:47"
+fn time(now: &Now) -> String {
+    format!("{} / {}", clock(now.seconds), clock(now.length))
+}

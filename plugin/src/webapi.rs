@@ -1,0 +1,358 @@
+//! Spotify's Web API, for what the listener's library holds: playlists, saved podcasts and their episodes,
+//! albums. Read-only. The app's client id and the login are in one file made once by `spauth login`
+//! (the listener agrees in their own browser); the access token is renewed from it as needed.
+
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+const ACCOUNTS: &str = "https://accounts.spotify.com";
+const API: &str = "https://api.spotify.com/v1";
+pub const REDIRECT: &str = "http://127.0.0.1:5588/login";
+const LISTEN: &str = "127.0.0.1:5588";
+/// Reading playlists, the saved library and how far episodes were heard; and, to start one song of a
+/// playlist with the rest of it to follow, seeing the devices and starting playback on ours.
+pub const SCOPES: &str = "playlist-read-private playlist-read-collaborative user-library-read user-read-playback-position user-read-playback-state user-modify-playback-state";
+const MAY_PLAY: &str = "user-modify-playback-state";
+const PAGE: usize = 50;
+const PAGES_MOST: usize = 40;
+const TIMEOUT: Duration = Duration::from_secs(15);
+const EARLY: u64 = 60;
+
+/// One thing of the library: a playlist, a show, an album, a song, an episode.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Entry {
+    pub title: String,
+    /// Who it is by, or for an episode its date.
+    pub by: String,
+    pub uri: String,
+    /// Its cover, some 300 pixels a side, and a small one; empty when it has none.
+    pub image: String,
+    pub thumb: String,
+    /// How long a song or an episode is; 0 for the rest.
+    pub seconds: f64,
+    /// How many songs or episodes are in it; 0 when not said.
+    pub count: u64,
+    /// How much of an episode was heard, 0 to 1.
+    pub heard: f64,
+}
+
+#[derive(Debug, Clone, Default)]
+struct Login {
+    client_id: String,
+    /// What the listener agreed to.
+    scope: String,
+    refresh_token: String,
+    access_token: String,
+    /// Unix seconds.
+    expires_at: u64,
+    user: String,
+    user_id: String,
+}
+
+pub struct Api {
+    file: PathBuf,
+    login: Mutex<Login>,
+    agent: ureq::Agent,
+}
+
+impl Api {
+    /// The login saved in `file`; None when there is none yet.
+    pub fn open(file: &Path) -> Option<Api> {
+        let saved: Value = serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()?;
+        let text = |name: &str| saved[name].as_str().unwrap_or_default().to_string();
+        let login = Login { client_id: text("client_id"), scope: text("scope"), refresh_token: text("refresh_token"), access_token: text("access_token"), expires_at: saved["expires_at"].as_u64().unwrap_or(0), user: text("user"), user_id: text("user_id") };
+        (!login.client_id.is_empty() && !login.refresh_token.is_empty()).then(|| Api { file: file.to_path_buf(), login: Mutex::new(login), agent: agent() })
+    }
+
+    pub fn user(&self) -> String {
+        self.login().user.clone()
+    }
+
+    /// The account's liked songs as something to play.
+    pub fn liked_songs(&self) -> Option<String> {
+        let id = self.login().user_id.clone();
+        (!id.is_empty()).then(|| format!("spotify:user:{id}:collection"))
+    }
+
+    /// The listener agreed to our starting playback: a song can be started inside its playlist.
+    pub fn may_play(&self) -> bool {
+        self.login().scope.split_whitespace().any(|scope| scope == MAY_PLAY)
+    }
+
+    pub fn playlists(&self) -> Result<Vec<Entry>, String> {
+        self.all("/me/playlists", |item| Some(Entry { count: item["tracks"]["total"].as_u64().or(item["items"]["total"].as_u64()).unwrap_or(0), ..entry(item, &item["owner"]["display_name"])? }))
+    }
+
+    pub fn shows(&self) -> Result<Vec<Entry>, String> {
+        self.all("/me/shows", |item| Some(Entry { count: item["show"]["total_episodes"].as_u64().unwrap_or(0), ..entry(&item["show"], &item["show"]["publisher"])? }))
+    }
+
+    pub fn albums(&self) -> Result<Vec<Entry>, String> {
+        self.all("/me/albums", |item| Some(Entry { count: item["album"]["total_tracks"].as_u64().unwrap_or(0), ..entry(&item["album"], &Value::String(artists(&item["album"])))? }))
+    }
+
+    /// The episodes of a show, newest first, a page at a time: `more` is given each page as it arrives.
+    pub fn episodes(&self, show_uri: &str, mut more: impl FnMut(Vec<Entry>)) -> Result<(), String> {
+        let id = show_uri.rsplit(':').next().unwrap_or_default();
+        self.pages(&format!("/shows/{id}/episodes"), "", episode, &mut more)
+    }
+
+    /// The songs of a playlist or an album, or the liked songs (the URI `liked_songs` gives), a page at a time.
+    pub fn tracks(&self, uri: &str, mut more: impl FnMut(Vec<Entry>)) -> Result<(), String> {
+        let id = uri.rsplit(':').next().unwrap_or_default();
+        if uri.ends_with(":collection") {
+            self.pages("/me/tracks", "", |item| track(&item["track"]), &mut more)
+        } else if uri.contains(":album:") {
+            self.pages(&format!("/albums/{id}/tracks"), "", track, &mut more)
+        } else {
+            // Only what a row shows is asked for: a song otherwise comes with every country it is sold in.
+            let also = "&additional_types=track,episode&fields=next,items(item(name,uri,type,duration_ms,artists(name),album(images),show(name),images))";
+            self.pages(&format!("/playlists/{id}/items"), also, |item| track(if item["item"].is_object() { &item["item"] } else { &item["track"] }), &mut more)
+        }
+    }
+
+    /// Starts `uri` inside `context` (a song in its playlist or album, an episode in its show) on the device
+    /// named `device`, so that the rest follows.
+    pub fn play_in(&self, context: &str, uri: &str, device: &str) -> Result<(), String> {
+        let devices = self.get("/me/player/devices")?;
+        let id = devices["devices"].as_array().and_then(|devices| devices.iter().find(|one| one["name"].as_str() == Some(device))).and_then(|one| one["id"].as_str()).ok_or_else(|| format!("Spotify does not list the device {device}"))?.to_string();
+        let token = self.token()?;
+        let body = json!({ "context_uri": context, "offset": { "uri": uri } });
+        self.agent.put(format!("{API}/me/player/play?device_id={id}")).header("Authorization", format!("Bearer {token}")).header("Content-Type", "application/json").send(body.to_string()).map(|_| ()).map_err(|error| format!("play: {error}"))
+    }
+
+    fn all(&self, path: &str, read: impl Fn(&Value) -> Option<Entry>) -> Result<Vec<Entry>, String> {
+        let mut entries = Vec::new();
+        self.pages(path, "", read, &mut |mut page| entries.append(&mut page))?;
+        Ok(entries)
+    }
+
+    fn pages(&self, path: &str, also: &str, read: impl Fn(&Value) -> Option<Entry>, more: &mut dyn FnMut(Vec<Entry>)) -> Result<(), String> {
+        for page in 0..PAGES_MOST {
+            let got = self.get(&format!("{path}?limit={PAGE}&offset={}{also}", page * PAGE))?;
+            let items = got["items"].as_array().cloned().unwrap_or_default();
+            more(items.iter().filter_map(&read).collect());
+            if items.len() < PAGE || got["next"].is_null() {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    fn get(&self, path: &str) -> Result<Value, String> {
+        let token = self.token()?;
+        let mut response = self.agent.get(format!("{API}{path}")).header("Authorization", format!("Bearer {token}")).call().map_err(|error| format!("{path}: {error}"))?;
+        let text = response.body_mut().read_to_string().map_err(|error| format!("{path}: {error}"))?;
+        serde_json::from_str(&text).map_err(|error| format!("{path}: {error}"))
+    }
+
+    /// An access token that still holds, renewed and saved when the last one ran out.
+    fn token(&self) -> Result<String, String> {
+        let mut login = self.login();
+        if !login.access_token.is_empty() && now() + EARLY < login.expires_at {
+            return Ok(login.access_token.clone());
+        }
+        // A login made anew meanwhile (spauth login) replaces ours rather than being written over.
+        if let Some(newer) = Api::open(&self.file).map(|api| api.login().clone()).filter(|newer| newer.refresh_token != login.refresh_token) {
+            *login = newer;
+            if now() + EARLY < login.expires_at {
+                return Ok(login.access_token.clone());
+            }
+        }
+        let form = [("grant_type", "refresh_token"), ("refresh_token", login.refresh_token.as_str()), ("client_id", login.client_id.as_str())];
+        let got = token_call(&self.agent, &form)?;
+        take(&mut login, &got)?;
+        save(&self.file, &login)?;
+        Ok(login.access_token.clone())
+    }
+
+    fn login(&self) -> MutexGuard<'_, Login> {
+        self.login.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+/// Logs in once: gives the address to open in the listener's browser through `open`, waits for them to agree
+/// there for as long as `wait`, and saves the login in `file`. Gives the account's name.
+pub fn login(client_id: &str, file: &Path, wait: Duration, open: impl FnOnce(&str)) -> Result<String, String> {
+    let listener = TcpListener::bind(LISTEN).map_err(|error| format!("cannot listen on {LISTEN}: {error}"))?;
+    let verifier = random_text(64)?;
+    let state = random_text(16)?;
+    let challenge = base64_url(&Sha256::digest(verifier.as_bytes()));
+    open(&format!(
+        "{ACCOUNTS}/authorize?response_type=code&client_id={client_id}&scope={}&redirect_uri={}&state={state}&code_challenge_method=S256&code_challenge={challenge}",
+        percent(SCOPES),
+        percent(REDIRECT)
+    ));
+    let code = wait_for_code(&listener, &state, wait)?;
+    let agent = agent();
+    let form = [("grant_type", "authorization_code"), ("code", code.as_str()), ("redirect_uri", REDIRECT), ("client_id", client_id), ("code_verifier", verifier.as_str())];
+    let mut login = Login { client_id: client_id.to_string(), ..Login::default() };
+    take(&mut login, &token_call(&agent, &form)?)?;
+    save(file, &login)?;
+    let api = Api { file: file.to_path_buf(), login: Mutex::new(login), agent };
+    let me = api.get("/me")?;
+    {
+        let mut login = api.login();
+        login.user = me["display_name"].as_str().or(me["id"].as_str()).unwrap_or_default().to_string();
+        login.user_id = me["id"].as_str().unwrap_or_default().to_string();
+        save(file, &login)?;
+    }
+    Ok(api.user())
+}
+
+/// The browser comes back to us with `?code=…&state=…` once the listener agreed, or with `?error=…`.
+fn wait_for_code(listener: &TcpListener, state: &str, wait: Duration) -> Result<String, String> {
+    listener.set_nonblocking(true).map_err(|error| error.to_string())?;
+    let started = std::time::Instant::now();
+    loop {
+        let mut stream = match listener.accept() {
+            Ok((stream, _)) => stream,
+            Err(_) if started.elapsed() < wait => {
+                std::thread::sleep(Duration::from_millis(100));
+                continue;
+            }
+            Err(_) => return Err("nobody agreed in the browser in time".into()),
+        };
+        let _ = stream.set_nonblocking(false);
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+        let mut request = [0u8; 4096];
+        let length = stream.read(&mut request).unwrap_or(0);
+        let request = String::from_utf8_lossy(&request[..length]).to_string();
+        let query = request.split_whitespace().nth(1).and_then(|path| path.split_once('?')).map(|(_, query)| query.to_string()).unwrap_or_default();
+        let value = |name: &str| query.split('&').filter_map(|pair| pair.split_once('=')).find(|(key, _)| *key == name).map(|(_, value)| value.to_string());
+        let answer = |text: &str| format!("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n<html><body style=\"font-family:sans-serif;background:#121212;color:#fff;padding:3em\"><h2>{text}</h2></body></html>");
+        if let Some(error) = value("error") {
+            let _ = stream.write_all(answer("Not connected. You can close this tab.").as_bytes());
+            return Err(format!("Spotify said: {error}"));
+        }
+        match value("code").filter(|_| value("state").as_deref() == Some(state)) {
+            Some(code) => {
+                let _ = stream.write_all(answer("The car radio can read your Spotify library now. You can close this tab.").as_bytes());
+                return Ok(code);
+            }
+            // The browser also asks for the favicon and the like.
+            None => {
+                let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n");
+            }
+        }
+    }
+}
+
+fn token_call(agent: &ureq::Agent, form: &[(&str, &str)]) -> Result<Value, String> {
+    let mut response = agent.post(format!("{ACCOUNTS}/api/token")).send_form(form.iter().copied()).map_err(|error| format!("the login was refused: {error}"))?;
+    let text = response.body_mut().read_to_string().map_err(|error| error.to_string())?;
+    serde_json::from_str(&text).map_err(|error| error.to_string())
+}
+
+/// Takes the tokens of an answer of the token endpoint. A refresh token is only sometimes given anew.
+fn take(login: &mut Login, got: &Value) -> Result<(), String> {
+    login.access_token = got["access_token"].as_str().ok_or("no access token in Spotify's answer")?.to_string();
+    login.expires_at = now() + got["expires_in"].as_u64().unwrap_or(3600);
+    if let Some(refresh) = got["refresh_token"].as_str() {
+        login.refresh_token = refresh.to_string();
+    }
+    if let Some(scope) = got["scope"].as_str() {
+        login.scope = scope.to_string();
+    }
+    Ok(())
+}
+
+fn save(file: &Path, login: &Login) -> Result<(), String> {
+    let saved = json!({ "client_id": login.client_id, "scope": login.scope, "refresh_token": login.refresh_token, "access_token": login.access_token, "expires_at": login.expires_at, "user": login.user, "user_id": login.user_id });
+    let part = file.with_extension("part");
+    std::fs::write(&part, saved.to_string()).and_then(|()| std::fs::rename(&part, file)).map_err(|error| format!("cannot save {}: {error}", file.display()))
+}
+
+fn entry(item: &Value, by: &Value) -> Option<Entry> {
+    let (image, thumb) = images(&item["images"]);
+    Some(Entry { title: item["name"].as_str()?.to_string(), by: by.as_str().unwrap_or_default().to_string(), uri: item["uri"].as_str()?.to_string(), image, thumb, ..Entry::default() })
+}
+
+fn track(item: &Value) -> Option<Entry> {
+    let by = if item["type"].as_str() == Some("episode") { item["show"]["name"].as_str().unwrap_or_default().to_string() } else { artists(item) };
+    let (image, thumb) = images(if item["album"]["images"].is_array() { &item["album"]["images"] } else { &item["images"] });
+    Some(Entry { seconds: item["duration_ms"].as_f64().unwrap_or(0.0) / 1000.0, image, thumb, ..entry(item, &Value::String(by))? })
+}
+
+fn episode(item: &Value) -> Option<Entry> {
+    let seconds = item["duration_ms"].as_f64().unwrap_or(0.0) / 1000.0;
+    let point = &item["resume_point"];
+    let heard = if point["fully_played"].as_bool() == Some(true) { 1.0 } else if seconds > 0.0 { (point["resume_position_ms"].as_f64().unwrap_or(0.0) / 1000.0 / seconds).clamp(0.0, 1.0) } else { 0.0 };
+    Some(Entry { seconds, heard, ..entry(item, &item["release_date"])? })
+}
+
+fn artists(item: &Value) -> String {
+    item["artists"].as_array().map(|artists| artists.iter().filter_map(|artist| artist["name"].as_str()).collect::<Vec<_>>().join(", ")).unwrap_or_default()
+}
+
+/// Of the sizes a cover comes in, the one nearest 300 pixels and the smallest.
+fn images(images: &Value) -> (String, String) {
+    let all: Vec<(u64, &str)> = images.as_array().map(|images| images.iter().filter_map(|image| Some((image["width"].as_u64().unwrap_or(300), image["url"].as_str()?))).collect()).unwrap_or_default();
+    let url = |pick: Option<&(u64, &str)>| pick.map(|(_, url)| (*url).to_string()).unwrap_or_default();
+    (url(all.iter().min_by_key(|(width, _)| width.abs_diff(300))), url(all.iter().min_by_key(|(width, _)| *width)))
+}
+
+fn agent() -> ureq::Agent {
+    let tls = ureq::tls::TlsConfig::builder().provider(ureq::tls::TlsProvider::NativeTls).build();
+    ureq::Agent::config_builder().timeout_global(Some(TIMEOUT)).tls_config(tls).build().into()
+}
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_secs())
+}
+
+fn random_text(length: usize) -> Result<String, String> {
+    const LETTERS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    let mut bytes = vec![0u8; length];
+    getrandom::fill(&mut bytes).map_err(|error| format!("no random numbers: {error}"))?;
+    Ok(bytes.iter().map(|byte| LETTERS[usize::from(*byte) % LETTERS.len()] as char).collect())
+}
+
+fn base64_url(bytes: &[u8]) -> String {
+    const LETTERS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let bits = chunk.iter().enumerate().fold(0u32, |bits, (at, byte)| bits | u32::from(*byte) << (16 - 8 * at));
+        for at in 0..=chunk.len() {
+            out.push(LETTERS[(bits >> (18 - 6 * at) & 63) as usize] as char);
+        }
+    }
+    out
+}
+
+fn percent(text: &str) -> String {
+    text.bytes().map(|byte| if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) { (byte as char).to_string() } else { format!("%{byte:02X}") }).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_challenge_is_written_as_the_login_wants_it() {
+        // RFC 7636, appendix B.
+        let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+        assert_eq!(base64_url(&Sha256::digest(verifier.as_bytes())), "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
+        assert_eq!(base64_url(b"a"), "YQ");
+        assert_eq!(base64_url(b"ab"), "YWI");
+        assert_eq!(percent("a b:/"), "a%20b%3A%2F");
+    }
+
+    #[test]
+    fn entries_are_read_from_what_the_api_gives() {
+        let playlist = json!({"name": "Gym", "uri": "spotify:playlist:1", "owner": {"display_name": "someone"}});
+        assert_eq!(entry(&playlist, &playlist["owner"]["display_name"]), Some(Entry { title: "Gym".into(), by: "someone".into(), uri: "spotify:playlist:1".into(), ..Entry::default() }));
+        let song = json!({"name": "Song", "uri": "spotify:track:1", "duration_ms": 187000, "artists": [{"name": "A"}, {"name": "B"}],
+            "album": {"images": [{"url": "big", "width": 640}, {"url": "mid", "width": 300}, {"url": "small", "width": 64}]}});
+        assert_eq!(track(&song), Some(Entry { title: "Song".into(), by: "A, B".into(), uri: "spotify:track:1".into(), image: "mid".into(), thumb: "small".into(), seconds: 187.0, ..Entry::default() }));
+        let heard = json!({"name": "E", "uri": "spotify:episode:1", "duration_ms": 1000000, "release_date": "2026-01-02", "resume_point": {"fully_played": false, "resume_position_ms": 250000}});
+        assert_eq!(episode(&heard).map(|entry| (entry.by, entry.heard)), Some(("2026-01-02".to_string(), 0.25)));
+        assert_eq!(entry(&json!({"name": "No uri"}), &Value::Null), None);
+    }
+}

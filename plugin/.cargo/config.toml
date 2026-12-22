@@ -1,0 +1,3 @@
+# The installer looks for the build in target/ beside plugin/.
+[build]
+target-dir = "../target"

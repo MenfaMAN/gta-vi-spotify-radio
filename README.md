@@ -1,0 +1,254 @@
+# Spotify for GTA VI
+
+**Play your Spotify in GTA VI (GTA 6): your playlists, albums and podcasts on the in-game car radio,
+with your library inside the game's own radio menu. A free, open-source mod.**
+
+Hold the radio button, land on the Spotify tile, and your library opens right under the radio bar:
+covers, playlists, podcasts, albums, what is playing. Pick with the triggers, keep driving. The sound
+comes out of the car like any other station, and podcast episodes can have subtitles on the game's own
+subtitle line.
+
+![Spotify for GTA VI: the Spotify library under the game's radio menu](docs/media/library.jpg)
+
+![Walking the Spotify library with the pad in GTA VI](docs/media/demo.gif)
+
+> **Unofficial, and at your own risk.** This mod is not made or approved by Spotify, Rockstar Games or
+> Take-Two. It comes with no warranty, its authors are not liable for anything that comes of using it,
+> and what happens to your Spotify account and your copy of the game is your own responsibility. Read
+> the [disclaimer](DISCLAIMER.md) before you install; installing means you accept it.
+
+## Install it with an AI agent
+
+Paste this to your AI coding agent, with your own folder in it:
+
+```
+Install the "Spotify for GTA VI" mod from https://github.com/MenfaMAN/gta-vi-spotify-radio on this PC:
+clone it, read AGENTS.md, and run python tools/setup.py --app "<the folder that has vodka.exe>" with the
+game closed. Then tell me what to do in the game to connect my Spotify account.
+```
+
+Or do the same yourself: [Install](#install) below is three commands.
+
+> The pictures are the plugin's demo mode (`demo = yes`): a library of well-known songs, albums and
+> shows that is nobody's account, with nothing playing. Their covers are loaded from a public music
+> catalogue when the demo is looked at and belong to their owners; none are kept in this project. The
+> show with the subtitles, *Ideas at Idle*, is made up for the demo. With your account you see your own
+> library.
+
+## What you get
+
+- **A Spotify station on the radio wheel.** Whatever your account plays, played by Spotify's own
+  headless player and fed through the game's radio engine, with the car's acoustics and the game's radio
+  volume. Your speakers stay silent for it; only the game plays it.
+- **Your library in the radio menu.** Playlists, Liked Songs, saved podcasts and albums as a grid of
+  covers; open one for its songs or episodes, with Play and Shuffle. A now-playing card with cover,
+  progress and time sits next to it. It appears by itself when the menu is on the station and goes away
+  with it.
+- **Podcasts, with what you have heard.** Your saved shows and their episodes, newest first, each with
+  its length and how far you got.
+- **Subtitles for podcasts.** Give the plugin `.srt` files for a show and its episodes get subtitles
+  in time with the speech, on the game's own subtitle line, with a coloured speaker name as the game
+  writes its own characters.
+- **A settings page in the same menu.** Connect your account from inside the game: the page says what
+  is still missing and its button does the next step (opens the right web page, takes the key or the
+  Client ID you copied there, opens the login). On the same page: subtitles on or off, a volume boost,
+  how much of the game shows through the panel, its colour, and whether a held trigger keeps moving.
+  What you set is kept between sessions.
+- **Made for the pad.** The left thumb holds the radio menu open, so everything else is on the right
+  hand: triggers move, X picks, Y goes back. Keyboard keys exist for all of it.
+- **Frame generation left alone.** Nothing is drawn over the game from outside. The panel is handed to
+  the game as textures and drawn by the game's own UI pass, so DLSS frame generation and frame pacing
+  keep running as before.
+
+| | |
+| --- | --- |
+| ![A Spotify playlist opened in GTA VI](docs/media/playlist.jpg) | ![Spotify albums in the GTA VI radio menu](docs/media/albums.jpg) |
+| A playlist, opened | Your albums |
+| ![Spotify podcasts in GTA VI](docs/media/podcasts.jpg) | ![Episodes of a podcast](docs/media/podcast.jpg) |
+| Your podcasts | A podcast's episodes, with what you have heard |
+
+![The Spotify settings page in the radio menu](docs/media/settings.jpg)
+
+![Podcast subtitles on the game's own subtitle line](docs/media/subtitles.jpg)
+
+## Controls
+
+All of this is while the radio menu is held open on the station (D-pad Left).
+
+| Pad | Keyboard | Does |
+| --- | --- | --- |
+| `LT` `RT` | `,` `.` | Move the highlight (hold a trigger to keep moving) |
+| `X` | `P` | Open or play what is highlighted; on the now-playing card: pause |
+| `Y` | `Home` | Back; on the grid: next kind (Playlists, Podcasts, Albums, Settings) |
+| hold `X` + `LT` `RT` | `PageUp` `PageDown` | Previous / next track |
+| hold `Y` + `LT` `RT` | `[` `]` | Volume |
+
+Each time the menu opens the highlight is on the now-playing card, so a quick `X` always pauses.
+
+With the menu closed the keyboard still works while the station is on: `P` pauses, `,` `.` move ten
+seconds, and `End` tunes the car you sit in to the station without the menu. Every key can be changed in
+`plugins\spotify_radio.ini`.
+
+## What you need
+
+- **GTA VI, Xbox Series build 1.0.2.1, running on PC under VODKA.** The game is not part of this
+  project and is not provided or linked here. The plugin checks the game's code when it starts and
+  switches itself off on any other build.
+- **[VISE](https://github.com/letilav0/VISE)**, the loader the plugin runs under (MIT): runner bundle
+  0.9.5, whose core reports itself as 0.7.1.
+- **Spotify Premium**, Spotify's headless player **Soloist** and an API key for it from Spotify for
+  Developers. The settings page in the game leads you to both.
+- Windows, [Rust](https://rustup.rs) and Python 3.11 or later to build and install.
+- A pad is optional; the mod was built and tried with an Xbox Series pad.
+
+Want a look first? Install with `--demo` (or set `demo = yes` in the settings file): the panel shows
+the demo library of the pictures above and works without Spotify, Soloist or an account. Nothing is
+played in it.
+
+## Install
+
+With the game closed:
+
+```
+git clone https://github.com/MenfaMAN/gta-vi-spotify-radio
+cd gta-vi-spotify-radio
+python tools/setup.py --app "D:/Games/VODKA/app"
+```
+
+`--app` is the folder that has `vodka.exe`. The script does the four steps below and says `OK`,
+`DO` or `MISSING` for each; run it again after putting right what was missing. Add `--demo` for a first
+look without Spotify.
+
+What it does, if you would rather do it by hand:
+
+1. **Gets the loader.** `VISE-Runner-Bundle-0.9.5-windows-x64.zip` from VISE's releases, checked
+   against the release's `SHA256SUMS.txt`, unpacked into `vise/`.
+
+2. **Builds the plugin.** `cargo build --release` in `plugin/`.
+
+3. **Notes where the game is.** `local.json` (see `local.example.json`) with `app` set to the folder
+   that has `vodka.exe`. Lines under `settings` go into the plugin's settings file as they are.
+
+4. **Installs.** `python tools/install.py install` copies the loader, the plugin and the two settings
+   files beside `vodka.exe`, lists every file it placed with its hash, and keeps a copy of anything it
+   replaced. `python tools/install.py status` shows them; `python tools/install.py uninstall` removes
+   exactly those files.
+
+Then, once:
+
+5. **Connect Spotify, once, in the game.** Get in a car, hold the radio button and go to the Spotify
+   tile. With nothing connected yet the panel opens on **Settings**; its first two rows lead you
+   through it, one press at a time:
+   - **Spotify player.** The first press downloads Spotify's Soloist player and opens the folder to
+     unpack it into. The next opens the key page: make your key there and copy it. Press again and the
+     key is given to the player and taken off the clipboard. Then pick **GTA VI car radio** once in the
+     Spotify app's device list; that pairs the car with your account.
+   - **Spotify library.** The first press opens Spotify's developer page: make an app there with the
+     redirect address `http://127.0.0.1:5588/login` and copy its Client ID. Press again and the login
+     opens in your browser; agree there. It asks to read your playlists, saved shows and albums, and to
+     see and start playback on your devices. No client secret is used, and the login is stored in one
+     file on your PC.
+
+   The same by hand, if you prefer: `soloist\bin\soloist.exe setup-api-key --data-dir soloist\data`
+   and `target\release\spauth.exe login <client id> soloist\library.json`.
+
+`vise.ini` is installed with `enable_overlay = false` and `frame_gen_compat = safe`. Keep it that way:
+with the loader's overlay on, frame generation goes off.
+
+## Subtitles for a podcast
+
+Spotify does not hand out what is said in an episode, so the lines are yours to bring: `.srt` files,
+written by you, by the show, or by a speech-to-text tool from a recording you have. Keep a folder for
+each show, named as the show is on Spotify, and in it a file for each episode, named by the episode's
+number or by its title:
+
+```
+Subtitles/
+  Ideas at Idle/
+    012.srt                       "Episode #012 ..." , "Episode 12: ..." or "Ep. 12 ..."
+    A Special - Live.srt          an episode without a number, by its title
+```
+
+Then name the outer folder in `local.json` (`"settings": {"subtitles_folder": "D:/Podcasts/Subtitles"}`)
+or straight in the settings file, and reinstall. `speaker = ...` puts a name before each line and
+`speaker_color` gives it one of the game's colours; `subtitle_delay` moves the lines earlier or later.
+Subtitles can be switched off on the settings page in the game.
+
+## How it works
+
+- **Radio.** The game layer (`plugin/src/larp`) adds a station to the game's own list and feeds it
+  48 kHz stereo through the game's audio engine. It is forked from
+  [ViceRadio](https://git.gtahub.st/EmberReD/viceradio).
+- **Spotify audio.** The plugin runs Spotify's official player, Soloist, as a child process, turns its
+  Windows audio session down to nothing, and takes that one process's output with WASAPI process
+  loopback into the radio. Nothing is decrypted, saved or re-encoded by the plugin; control goes
+  through Soloist's local WebSocket.
+- **Library.** Spotify's Web API with a PKCE login of your own app, read on a worker thread; covers are
+  kept on disk.
+- **Settings.** The steps of connecting are plain data (`setup.rs`) carried out by `connect.rs`; what
+  you set is in `prefs.rs` and kept in `plugins\spotify_radio\spotify-settings.txt`.
+- **The panel.** Painted in memory (`paint.rs`, `screen.rs`) into one texture plus a small atlas, given
+  to the game through VISE, and drawn each frame with the game's script sprite call. Highlight,
+  progress bar and clock are separate small sprites, so moving costs no upload.
+- **Subtitles.** Written to the game's own subtitle store on the script thread, timed by where Spotify
+  says the episode is and by how much sound the game still holds.
+- **The pad.** Read directly through XInput every frame; chords do not depend on which button lands
+  first. The panel only shows while the game itself takes the button for its radio, so it stays away
+  in a garage or a shop.
+
+`target/release/uishot.exe demo <covers folder> <backdrop.png> <out folder>` renders the panel to PNG
+files without the game, which is how the layout was worked on. `tools/mkdemolib.py` is how the demo
+library was put together: the names are chosen there; the lengths, the episodes and the addresses of
+the covers come from public catalogues and the shows' own feeds.
+
+## Disclaimer
+
+The short of [DISCLAIMER.md](DISCLAIMER.md), which is the one that counts:
+
+- **Unofficial.** Not affiliated with, endorsed by or connected to Spotify, Rockstar Games, Take-Two
+  Interactive, Microsoft, VODKA or VISE.
+- **No warranty and no liability.** The mod is provided "as is". To the extent the law allows, its
+  authors and contributors are not liable for any damage or loss from installing or using it: not for
+  a Spotify key or account being revoked or closed, not for a game account, save or installation being
+  banned or broken, not for anything else.
+- **Your decision, your responsibility.** Using it may break Spotify's terms and the game's licence
+  agreement. You use your own Spotify Premium account, your own developer key and your own copy of the
+  game, and you answer for that. Whether it is allowed where you live is for you to find out; nothing
+  here is legal advice.
+- **Nothing of anyone else's is in the code.** No game files, no Spotify software or keys, no music,
+  no cover files, and no way around copy protection. The screenshots above show the game and covers
+  that belong to their owners, only to illustrate what the mod does; ask and they are taken out.
+
+## Good to know
+
+- **It is tied to one game build.** A game update means finding the game's internals again.
+- **Spotify.** This is not a Spotify product. Spotify's developer terms do not allow moving its audio
+  into another program or building a player like this one, so using it with your account is your own
+  decision and your own risk; Spotify can revoke a key or act on an account. No copy protection is
+  touched: the official player plays, on your Premium account.
+- **Single player only.** Do not use it online.
+- Soloist builds expire after about three months and need a fresh download; the library login lasts
+  about half a year.
+- Live audio from Spotify cannot be sped up or slowed down.
+- Text shaping for scripts such as Arabic or Persian is not done yet: such titles may show with
+  unjoined letters.
+
+## Credits and licence
+
+- [ViceRadio](https://git.gtahub.st/EmberReD/viceradio) by EmberReD: the radio game layer this is
+  forked from (AGPL-3.0-only).
+- [VISE](https://github.com/letilav0/VISE) by letilav0: the loader, its game UI bridge and its notes
+  on the game (MIT).
+- The station's tile is drawn by this project (`tools/mkart.py`). Put your own picture on it with
+  `spotify_logo = ...` in the settings file.
+- The songs, albums and shows named in the demo, and their covers in the pictures above, belong to
+  their artists and makers. They are named and linked, not included: no music, artwork or episode is
+  part of this project.
+
+Copyright (C) 2026 mat.nikola and the authors of ViceRadio. Free software under the
+[GNU Affero General Public License, version 3 only](LICENSE): use it, change it, share it, and share
+your changes under the same licence.
+
+Not affiliated with, endorsed by or connected to Rockstar Games, Take-Two Interactive, Spotify,
+Microsoft or VODKA. All trademarks belong to their owners. No game files and no audio are distributed
+with this project.
