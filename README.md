@@ -7,8 +7,8 @@ with your library inside the game's own radio menu. A free, open-source mod.**
 
 Hold the radio button, land on the Spotify tile, and your library opens right under the radio bar:
 covers, playlists, podcasts, albums, what is playing. Pick with the triggers, keep driving. The sound
-comes out of the car like any other station, and podcast episodes can have subtitles on the game's own
-subtitle line.
+comes out of the car like any other station, with the lyrics of the song in time on the game's own
+subtitle line, and subtitles for podcast episodes.
 
 ![Spotify for GTA VI: Home, with what you played lately, under the game's radio menu](docs/media/home.jpg)
 
@@ -60,6 +60,12 @@ source in three commands.
   with it.
 - **Podcasts, with what you have heard.** Your saved shows and their episodes, newest first, each with
   its length and how far you got.
+- **Lyrics for songs.** The words of the song that plays, line by line in time with it, on the
+  game's own subtitle line. Spotify does not hand its lyrics to other programs, so they come from
+  [LRCLIB](https://lrclib.net), a free collection kept by its community: when a song starts, its
+  title, first artist and length are asked there (nothing else, and nothing when the setting is
+  off), and what comes back is kept on your PC. A song LRCLIB does not have in time shows nothing.
+  The **Subtitles** row of the settings chooses: podcasts and songs, podcasts, songs, or off.
 - **Subtitles for podcasts.** Give the plugin `.srt` files for a show and its episodes get subtitles
   in time with the speech, on the game's own subtitle line, with a coloured speaker name as the game
   writes its own characters.
@@ -83,6 +89,8 @@ source in three commands.
 | ![Spotify podcasts in GTA VI](docs/media/podcasts.jpg) | ![Episodes of a podcast](docs/media/podcast.jpg) |
 | Your podcasts | A podcast's episodes, with what you have heard |
 
+![The lyrics of the song that plays, on the game's own subtitle line](docs/media/lyrics.jpg)
+
 ![Podcast subtitles on the game's own subtitle line](docs/media/subtitles.jpg)
 
 ## Controls
@@ -105,9 +113,14 @@ seconds, and `End` tunes the car you sit in to the station without the menu. Eve
 
 ## What you need
 
-- **GTA VI, Xbox Series build 1.0.2.1, running on PC under VODKA.** The game is not part of this
-  project and is not provided or linked here. The plugin checks the game's code when it starts and
-  switches itself off on any other build.
+- **GTA VI, Xbox Series build 1.0.2.1, running on PC.** The game is not part of this project and is
+  not provided or linked here. The plugin checks the game's code when it starts and switches itself
+  off on any other build.
+- **Which runner.** Made and tried on **VODKA** only. It talks to the game through VISE, and VISE
+  also runs on LarpCity, CNF-Larp, DILIH, Jaxe, Sousa, LARPSLOP, ReVIctory, Vesper and VIctory, so
+  it may well work there, but nobody has tried it: if you do, an
+  [issue](https://github.com/MenfaMAN/gta-vi-spotify-radio/issues) saying how it went is welcome. Windows only (the sound
+  is taken with a Windows API), so not VISE's Linux build.
 - **[VISE](https://github.com/letilav0/VISE)**, the loader the plugin runs under (MIT): runner bundle
   0.9.5, whose core reports itself as 0.7.1.
 - **Spotify Premium**, Spotify's headless player **Soloist** and an API key for it from Spotify for
@@ -217,7 +230,8 @@ Subtitles/
 Then name the outer folder in `local.json` (`"settings": {"subtitles_folder": "D:/Podcasts/Subtitles"}`)
 or straight in the settings file, and reinstall. `speaker = ...` puts a name before each line and
 `speaker_color` gives it one of the game's colours; `subtitle_delay` moves the lines earlier or later.
-Subtitles can be switched off on the settings page in the game.
+The **Subtitles** row of the settings page in the game switches them on and off, with or without the
+lyrics of songs.
 
 ## How it works
 

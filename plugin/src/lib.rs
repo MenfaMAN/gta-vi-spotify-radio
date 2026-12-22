@@ -14,6 +14,7 @@ pub mod covers;
 pub mod cues;
 pub mod demo;
 pub mod library;
+pub mod lyrics;
 pub mod menu;
 pub mod paint;
 pub mod prefs;

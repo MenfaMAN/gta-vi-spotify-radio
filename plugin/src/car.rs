@@ -58,6 +58,9 @@ pub struct Car {
     seen: Option<(String, bool)>,
     said_until: Option<Instant>,
     cues: (String, Vec<Cue>),
+    /// The words of songs, and whether those of the song that plays are still being looked for.
+    lyrics: crate::lyrics::Lyrics,
+    awaited: bool,
     line: Option<usize>,
     handle: u32,
     /// `demo = yes`: what is made out to be playing, and since when it has run on from its place.
@@ -89,7 +92,7 @@ impl Car {
         library.recent();
         let browser = Browser::on(0, ACCOUNT_ROWS + prefs::ROWS);
         SPOTIFY_GAIN.store(prefs.gain().to_bits(), Ordering::SeqCst);
-        Car { hash, soloist, library, browser, screen, pictures: [None; 2], shown: false, repeat: None, subtitles: prefs.subtitles, can_say, tuned: false, updated_at: None, named: None, chord: Chord::default(), seen: None, said_until: None, cues: Default::default(), line: None, handle: 0, demo: demo.then(|| (crate::demo::first(), Instant::now())), connect, landed: false, stood_in: false, toast: None, prefs, prefs_file }
+        Car { hash, soloist, library, browser, screen, pictures: [None; 2], shown: false, repeat: None, subtitles: prefs.episodes() || prefs.songs(), can_say, tuned: false, updated_at: None, named: None, chord: Chord::default(), seen: None, said_until: None, cues: Default::default(), lyrics: crate::lyrics::Lyrics::new(folder::data().join("lyrics"), vicehook::log), awaited: false, line: None, handle: 0, demo: demo.then(|| (crate::demo::first(), Instant::now())), connect, landed: false, stood_in: false, toast: None, prefs, prefs_file }
     }
 
     /// What plays right now: what Spotify says, or in the demo what is made out to play.
@@ -286,7 +289,9 @@ impl Car {
             vicehook::log(&format!("Spotify: settings: could not be written to {}", self.prefs_file.display()));
         }
         vicehook::log(&format!("Spotify: settings: {said}"));
-        self.subtitles = self.prefs.subtitles;
+        self.subtitles = self.prefs.episodes() || self.prefs.songs();
+        // Whose words are wanted may have changed: what plays is looked at anew.
+        self.cues.0.clear();
         if !self.subtitles && self.said_until.is_none() {
             self.take_off();
             self.line = None;
@@ -396,7 +401,7 @@ impl Car {
     }
 
     /// A podcast episode the listener has a subtitle file for gets its lines on the game's subtitle line,
-    /// timed by where Spotify is.
+    /// and a song its lyrics, timed by where Spotify is.
     fn lines(&mut self, config: &Config, now: &Now) {
         if self.said_until.is_some_and(|until| Instant::now() < until) {
             return;
@@ -410,13 +415,21 @@ impl Car {
             return;
         }
         if self.cues.0 != now.uri {
-            let file = if now.episode { subtitles::file(&config.subtitles_folder, &now.by, &now.title) } else { None };
+            let file = if now.episode && self.prefs.episodes() { subtitles::file(&config.subtitles_folder, &now.by, &now.title) } else { None };
             let lines = if self.demo.is_some() { crate::demo::cues(now) } else { file.as_deref().map(cues::load).unwrap_or_default() };
             if !lines.is_empty() {
                 vicehook::log(&format!("Spotify: {} subtitle lines for {}{}", lines.len(), now.title, file.map(|file| format!(", from {}", file.display())).unwrap_or_default()));
             }
             self.cues = (now.uri.clone(), lines);
+            // A song's words come from elsewhere and take a moment the first time.
+            self.awaited = self.demo.is_none() && !now.episode && !now.uri.is_empty() && self.prefs.songs();
             self.take_off();
+        }
+        if self.awaited
+            && let Some(lines) = self.lyrics.of(&now.uri, &now.title, &now.by, now.length)
+        {
+            self.cues.1 = lines.as_ref().clone();
+            self.awaited = false;
         }
         if !(self.tuned && now.heard && !now.paused) || self.cues.1.is_empty() {
             self.take_off();
@@ -431,7 +444,8 @@ impl Car {
         self.take_off();
         if let Some(cue) = due.and_then(|due| self.cues.1.get(due)) {
             let shown = ((cue.end - at) as f64).clamp(LINE_SHORTEST, LINE_LONGEST);
-            let named = !config.speaker.is_empty() && (config.speaker_always || larp::subtitle::speaker_names());
+            // A song is sung by nobody in particular: the speaker's name is for episodes.
+            let named = now.episode && !config.speaker.is_empty() && (config.speaker_always || larp::subtitle::speaker_names());
             self.handle = if named { larp::subtitle::show_spoken(&config.speaker, &config.speaker_color, &cue.text, shown as u32) } else { larp::subtitle::show(&cue.text, shown as u32) };
             LINE.store(self.handle, Ordering::SeqCst);
             if config.debug {

@@ -20,12 +20,15 @@ pub const ACCENTS: [(&str, Color); 6] = [
 ];
 /// A trigger kept down: whether it walks on by itself, after how many milliseconds and then how often.
 pub const REPEATS: [(&str, Option<(u64, u64)>); 3] = [("Off", None), ("Slow", Some((700, 280))), ("Fast", Some((450, 130)))];
+/// Whose words go on the game's subtitle line: the name, then whether a podcast's episodes and whether songs.
+pub const WORDS: [(&str, bool, bool); 4] = [("Podcasts and songs", true, true), ("Podcasts", true, false), ("Songs", false, true), ("Off", false, false)];
 /// The rows of the page that are settings, in order (the account's rows come before them).
 pub const ROWS: usize = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Prefs {
-    pub subtitles: bool,
+    /// Which of `WORDS`.
+    pub words: usize,
     pub boost: usize,
     pub glass: usize,
     pub accent: usize,
@@ -46,7 +49,7 @@ impl Prefs {
     /// What holds before the listener set anything: `subtitles` and `gain` are the settings file's.
     pub fn first(subtitles: bool, gain: f32) -> Prefs {
         let boost = (0..BOOSTS.len()).min_by(|a, b| (BOOSTS[*a].1 - gain).abs().total_cmp(&(BOOSTS[*b].1 - gain).abs())).unwrap_or(0);
-        Prefs { subtitles, boost, glass: 2, accent: 0, repeat: 1 }
+        Prefs { words: if subtitles { 0 } else { WORDS.len() - 1 }, boost, glass: 2, accent: 0, repeat: 1 }
     }
 
     /// What the listener set, from `file`; what it does not say stays as in `first`.
@@ -59,7 +62,8 @@ impl Prefs {
             let value = value.trim();
             let among = |names: &[&str]| names.iter().position(|name| name.eq_ignore_ascii_case(value));
             match name.trim() {
-                "subtitles" => prefs.subtitles = value == "on",
+                // "on" is what was written before songs had words too.
+                "subtitles" => prefs.words = if value.eq_ignore_ascii_case("on") { 0 } else { among(&WORDS.map(|(name, ..)| name)).unwrap_or(prefs.words) },
                 "boost" => prefs.boost = among(&BOOSTS.map(|(name, _)| name)).unwrap_or(prefs.boost),
                 "glass" => prefs.glass = among(&GLASS.map(|(name, _)| name)).unwrap_or(prefs.glass),
                 "accent" => prefs.accent = among(&ACCENTS.map(|(name, _)| name)).unwrap_or(prefs.accent),
@@ -73,7 +77,7 @@ impl Prefs {
     pub fn save(&self, file: &Path) -> bool {
         let text = format!(
             "subtitles = {}\nboost = {}\nglass = {}\naccent = {}\nrepeat = {}\n",
-            if self.subtitles { "on" } else { "off" },
+            WORDS[self.words].0,
             BOOSTS[self.boost].0,
             GLASS[self.glass].0,
             ACCENTS[self.accent].0,
@@ -85,7 +89,7 @@ impl Prefs {
     pub fn rows(&self) -> [Row; ROWS] {
         let row = |title, value, about| Row { title, value, about, colours: false };
         [
-            row("Podcast subtitles", if self.subtitles { "On" } else { "Off" }, "The words of an episode on the game's subtitle line, when you have a subtitle file for it."),
+            row("Subtitles", WORDS[self.words].0, "Song lyrics in time with the music (from lrclib.net), and podcast episodes you have a subtitle file for."),
             row("Volume boost", BOOSTS[self.boost].0, "Spotify plays quieter than the game's own stations: this makes up for it."),
             row("Panel", GLASS[self.glass].0, "How much of the game shows through this panel."),
             Row { title: "Colour", value: ACCENTS[self.accent].0, about: "The colour of what is chosen, playing or switched on.", colours: true },
@@ -96,7 +100,7 @@ impl Prefs {
     /// The row numbered `row` was taken: it goes to its next value. Gives what to tell the listener.
     pub fn step(&mut self, row: usize) -> Option<String> {
         match row {
-            0 => self.subtitles = !self.subtitles,
+            0 => self.words = (self.words + 1) % WORDS.len(),
             1 => self.boost = (self.boost + 1) % BOOSTS.len(),
             2 => self.glass = (self.glass + 1) % GLASS.len(),
             3 => self.accent = (self.accent + 1) % ACCENTS.len(),
@@ -105,6 +109,16 @@ impl Prefs {
         }
         let rows = self.rows();
         Some(format!("{}: {}", rows[row].title, rows[row].value))
+    }
+
+    /// A podcast's episodes get their lines.
+    pub fn episodes(&self) -> bool {
+        WORDS[self.words].1
+    }
+
+    /// Songs get their lyrics.
+    pub fn songs(&self) -> bool {
+        WORDS[self.words].2
     }
 
     pub fn gain(&self) -> f32 {
@@ -131,7 +145,10 @@ mod tests {
     #[test]
     fn what_was_set_is_kept_and_read_back_and_a_spoilt_file_changes_nothing() {
         let first = Prefs::first(true, 3.0);
-        assert_eq!(first, Prefs { subtitles: true, boost: 1, glass: 2, accent: 0, repeat: 1 });
+        assert_eq!(first, Prefs { words: 0, boost: 1, glass: 2, accent: 0, repeat: 1 });
+        assert!(first.episodes() && first.songs());
+        let off = Prefs::first(false, 3.0);
+        assert!(!off.episodes() && !off.songs());
         assert_eq!(Prefs::first(false, 10.0).boost, 3);
         let file = std::env::temp_dir().join(format!("radio-prefs-{}.txt", std::process::id()));
         let _ = std::fs::remove_file(&file);
@@ -141,11 +158,19 @@ mod tests {
             assert!(prefs.step(row).is_some());
         }
         assert_eq!(prefs.step(ROWS), None);
-        assert_eq!(prefs, Prefs { subtitles: false, boost: 2, glass: 3, accent: 1, repeat: 2 });
+        assert_eq!(prefs, Prefs { words: 1, boost: 2, glass: 3, accent: 1, repeat: 2 });
+        assert!(prefs.episodes() && !prefs.songs());
         assert!(prefs.save(&file));
         assert_eq!(Prefs::load(&file, first), prefs);
         std::fs::write(&file, "accent = Purple\nboost\nglass = solid\nsomething = else\n").unwrap();
         assert_eq!(Prefs::load(&file, first), Prefs { glass: 0, ..first });
+        // What an earlier version wrote, and each of the names.
+        std::fs::write(&file, "subtitles = on\n").unwrap();
+        assert_eq!(Prefs::load(&file, off).words, 0);
+        std::fs::write(&file, "subtitles = off\n").unwrap();
+        assert_eq!(Prefs::load(&file, first).words, 3);
+        std::fs::write(&file, "subtitles = Songs\n").unwrap();
+        assert_eq!(Prefs::load(&file, first).words, 2);
         let _ = std::fs::remove_file(&file);
     }
 

@@ -1,6 +1,6 @@
 [package]
 name = "spotify_radio"
-version = "0.1.3"
+version = "0.1.4"
 edition = "2024"
 license = "AGPL-3.0-only"
 authors = ["mat.nikola", "the authors of ViceRadio"]
@@ -19,6 +19,10 @@ path = "src/bin/solcheck.rs"
 [[bin]]
 name = "spauth"
 path = "src/bin/spauth.rs"
+
+[[bin]]
+name = "lyrcheck"
+path = "src/bin/lyrcheck.rs"
 
 [[bin]]
 name = "uishot"
