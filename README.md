@@ -10,7 +10,7 @@ covers, playlists, podcasts, albums, what is playing. Pick with the triggers, ke
 comes out of the car like any other station, and podcast episodes can have subtitles on the game's own
 subtitle line.
 
-![Spotify for GTA VI: the Spotify library under the game's radio menu](docs/media/library.jpg)
+![Spotify for GTA VI: Home, with what you played lately, under the game's radio menu](docs/media/home.jpg)
 
 ![Walking the Spotify library with the pad in GTA VI](docs/media/demo.gif)
 
@@ -38,7 +38,7 @@ game closed. Then tell me what to do in the game to connect my Spotify account.
 Or do it yourself: [Download](#download) is a zip to unpack, [Install](#install) builds it from the
 source in three commands.
 
-> The pictures were taken before Home was added (it now leads the kinds along the top). They are the
+> The pictures are the
 > plugin's demo mode (`demo = yes`): a library of well-known songs, albums and
 > shows that is nobody's account, with nothing playing. Their covers are loaded from a public music
 > catalogue when the demo is looked at and belong to their owners; none are kept in this project. The
@@ -76,12 +76,12 @@ source in three commands.
 
 | | |
 | --- | --- |
+| ![Your Spotify playlists in the GTA VI radio menu](docs/media/library.jpg) | ![The Spotify settings page in the radio menu](docs/media/settings.jpg) |
+| Your playlists | Settings and the account set-up, in the game |
 | ![A Spotify playlist opened in GTA VI](docs/media/playlist.jpg) | ![Spotify albums in the GTA VI radio menu](docs/media/albums.jpg) |
 | A playlist, opened | Your albums |
 | ![Spotify podcasts in GTA VI](docs/media/podcasts.jpg) | ![Episodes of a podcast](docs/media/podcast.jpg) |
 | Your podcasts | A podcast's episodes, with what you have heard |
-
-![The Spotify settings page in the radio menu](docs/media/settings.jpg)
 
 ![Podcast subtitles on the game's own subtitle line](docs/media/subtitles.jpg)
 
