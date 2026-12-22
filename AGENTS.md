@@ -51,11 +51,10 @@ Tell them, in these words or your own:
 2. The panel under the radio bar opens on **Settings**. Its first two rows, *Spotify player* and
    *Spotify library*, each have one button (`X` on the pad, `P` on the keyboard). Every press does the
    next step and says what to do: it opens the right web page, takes the key they copied there,
-   fills in the form for their Spotify developer app (they tick the terms box and press Save
-   themselves; the Client ID is then read off the page), opens the login.
-3. They need Spotify Premium. Should the form not fill itself in (a browser other than Chrome, Edge,
-   Brave or Opera), the app is made by hand: redirect address `http://127.0.0.1:5588/login`, copy its
-   Client ID, press the row again.
+   shows the two ways of making their Spotify developer app (by themselves, step by step, or with
+   the form filled in for them: the terms box and Save are theirs either way), opens the login.
+3. They need Spotify Premium. By hand the app needs the redirect address
+   `http://127.0.0.1:5588/login`; its Client ID is copied and the row pressed again.
 
 ## Rules
 

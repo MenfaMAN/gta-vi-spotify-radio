@@ -166,17 +166,23 @@ Then, once:
      key is given to the player and taken off the clipboard. Then pick **GTA VI car radio** once in the
      Spotify app's device list; that pairs the car with your account.
    - **Spotify library.** Spotify wants every listener to have a developer app of their own (one
-     app serves five people at most), so the first press makes yours with you: it opens Spotify's
-     developer page in your browser and fills in the form (name, description, redirect address).
-     You tick the box about Spotify's Developer Terms and press **Save**; that agreement is yours to
-     make. The mod reads the new app's Client ID off the page by itself, and a page opens
-     with one button, **Continue to Spotify**: press it, then **Agree** on
+     app serves five people at most). The first press opens a page in your browser with the two
+     ways of making yours; choose there, then press the row again:
+     - **Filled in for you.** Spotify's developer page opens and the form fills itself in (name,
+       description, redirect address). You tick the box about Spotify's Developer Terms and press
+       **Save**; that agreement is yours to make. The mod reads the new app's Client ID off the page
+       by itself.
+     - **By yourself.** On [developer.spotify.com/dashboard](https://developer.spotify.com/dashboard):
+       **Create app**, any name and description, redirect URI exactly `http://127.0.0.1:5588/login`
+       (then **Add**), **Web API** if it asks which API, tick the terms box, **Save**. Copy the
+       app's **Client ID** (never the client secret) and press the row again.
+
+     Then a page opens with one button, **Continue to Spotify**: press it, then **Agree** on
      Spotify's page. (The button is there because Spotify's Agree fails with "Something went wrong"
      the first time its page is loaded in a tab; the button loads it twice for you. Should you see
      that error anyway, reload the page with F5 and press Agree again.) The form-filling works in Chrome, Edge, Brave and Opera (a small PowerShell script,
      `connect-app.ps1` beside the player, reads only pages of developer.spotify.com and never opens
-     the client secret). In another browser make the app by hand: redirect address
-     `http://127.0.0.1:5588/login`, copy its Client ID, press the row again. It asks to read your playlists, saved shows and albums and
+     the client secret); it runs only if you choose it. It asks to read your playlists, saved shows and albums and
      what you played recently (for Home), and to see and start playback on your devices. No client secret is used, and the login is stored in one
      file on your PC.
 

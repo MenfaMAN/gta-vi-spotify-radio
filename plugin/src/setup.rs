@@ -52,11 +52,18 @@ pub enum Step {
     OpenKeyPage,
     /// The key the listener copied on the key page.
     TakeKey(String),
+    /// The page with the two ways of making the listener's app is shown: by themselves, or filled in.
     OpenAppPage,
+    /// They chose, on that page, to have the developer page's form filled in for them.
+    FillAppForm,
     /// The client id the listener copied on their app's page: it is kept and the login begins.
     TakeClient(String),
     LogIn,
 }
+
+/// What the button "Fill it in for me" of the page of the two ways puts on the clipboard: how the choice
+/// made in the browser reaches the game. Several words, so that it is never taken for a key.
+pub const FILL: &str = "car radio: fill in my app form";
 
 /// A row of the page: what it is called, where it stands, and what to do about it.
 #[derive(Debug, Clone, PartialEq)]
@@ -89,7 +96,7 @@ pub fn library_row(login: &Login, take: &str) -> Row {
         Login::Waiting => ("Waiting for you in the browser".to_string(), "Press Continue to Spotify there, then Agree, and come back.".to_string()),
         Login::Failed(why) => ("The login did not work".to_string(), format!("{why}. {take} tries again.")),
         Login::HasClient => ("Ready to log in".to_string(), format!("{take} opens your browser: press Continue to Spotify there, then Agree.")),
-        Login::NoClient => ("Not connected".to_string(), format!("{take} opens Spotify's developer page with your app's form filled in: tick the terms box there and press Save.")),
+        Login::NoClient => ("Not connected".to_string(), format!("Spotify wants you to have an app of your own. {take} opens the steps in your browser: do them yourself or have them filled in, then {take} again.")),
     };
     Row { title: "Spotify library", state, about, good: matches!(login, Login::Connected(_)) }
 }
@@ -110,6 +117,9 @@ pub fn player_step(player: &Player, copied: Option<&str>) -> Step {
 /// What taking the library's row does, with `copied` on the clipboard.
 pub fn library_step(login: &Login, copied: Option<&str>) -> Step {
     let copied_id = copied.and_then(client_id);
+    if *login == Login::NoClient && copied.map(str::trim) == Some(FILL) {
+        return Step::FillAppForm;
+    }
     match (login, copied_id) {
         (Login::Waiting, _) => Step::Nothing("Go on in your browser: Continue to Spotify, then Agree"),
         (Login::Connected(_), None) => Step::Nothing("The library is connected"),
@@ -170,6 +180,10 @@ mod tests {
         assert_eq!(library_step(&Login::NoClient, None), Step::OpenAppPage);
         assert_eq!(library_step(&Login::NoClient, Some(KEY)), Step::OpenAppPage);
         assert_eq!(library_step(&Login::NoClient, Some(ID)), Step::TakeClient(ID.into()));
+        // The choice made on the page of the two ways; it means nothing once there is an app, nor to the player's row.
+        assert_eq!(library_step(&Login::NoClient, Some(" car radio: fill in my app form\r\n")), Step::FillAppForm);
+        assert_eq!(library_step(&Login::HasClient, Some(FILL)), Step::LogIn);
+        assert_eq!(player_step(&Player::NeedsKey, Some(FILL)), Step::OpenKeyPage);
         assert_eq!(library_step(&Login::HasClient, None), Step::LogIn);
         assert_eq!(library_step(&Login::Failed("refused".into()), None), Step::LogIn);
         assert!(matches!(library_step(&Login::Waiting, Some(ID)), Step::Nothing(_)));
@@ -186,7 +200,7 @@ mod tests {
         assert!(player_row(&Player::Missing, "P", "car", r"D:\Radio\soloist\bin").about.starts_with(r"P downloads Spotify's player and opens D:\Radio\soloist\bin"));
         assert!(player_row(&Player::Ready, "X", "car", "").good);
         let row = library_row(&Login::NoClient, "X");
-        assert!(row.about.starts_with("X opens Spotify's developer page") && !row.good);
+        assert!(row.about.contains("X opens the steps in your browser") && !row.good);
         assert_eq!(library_row(&Login::Connected("ada".into()), "X").state, "Connected as ada");
         let older = library_row(&Login::Older("ada".into()), "X");
         assert!(!older.good && older.state.starts_with("Connected as ada") && older.about.contains("X opens your browser"));

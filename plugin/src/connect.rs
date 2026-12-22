@@ -24,6 +24,9 @@ const CLIENT_FILE: &str = "client_id.txt";
 /// there, writes its id into `CLIENT_FILE`.
 const APP_HELPER: &str = include_str!("../assets/connect-app.ps1");
 const APP_HELPER_FILE: &str = "connect-app.ps1";
+/// The page with the two ways of making the app: by hand, step by step, or filled in by the helper.
+const APP_STEPS: &str = include_str!("../assets/make-app.html");
+const APP_STEPS_FILE: &str = "make-your-spotify-app.html";
 /// While the player's program is missing its folder is looked into this often.
 const LOOK_EVERY: Duration = Duration::from_secs(3);
 
@@ -137,7 +140,8 @@ impl Connect {
                 Step::DownloadPlayer => "the player's download is opened",
                 Step::OpenKeyPage => "the key page is opened",
                 Step::TakeKey(_) => "a copied key is given to the player",
-                Step::OpenAppPage => "the developer page is opened",
+                Step::OpenAppPage => "the steps for making the app are opened",
+                Step::FillAppForm => "the form of the developer page is filled in for them",
                 Step::TakeClient(_) => "a copied client id is taken",
                 Step::LogIn => "the login is opened",
             }
@@ -169,11 +173,25 @@ impl Connect {
                 "The key is taken".to_string()
             }
             Step::OpenAppPage => {
+                // Both files are put there now: the page names the helper, for whoever wants to read it first.
+                let page = self.folder.join(APP_STEPS_FILE);
+                let written = std::fs::create_dir_all(&self.folder).is_ok()
+                    && std::fs::write(self.folder.join(APP_HELPER_FILE), APP_HELPER).is_ok()
+                    && std::fs::write(&page, APP_STEPS.replace("{fill}", setup::FILL)).is_ok();
+                if written {
+                    open(&page.display().to_string());
+                    "The steps are open in your browser: choose there, then press again".to_string()
+                } else {
+                    open(setup::APP_PAGE);
+                    format!("Make an app on Spotify's developer page with the redirect address {}", webapi::REDIRECT)
+                }
+            }
+            Step::FillAppForm => {
+                clipboard::clear();
                 if self.start_helper() {
                     "Your browser fills in the form for your app: tick the terms box there and press Save".to_string()
                 } else {
-                    open(setup::APP_PAGE);
-                    "Spotify's developer page is open in your browser".to_string()
+                    "The form could not be filled in: do the steps of the page yourself".to_string()
                 }
             }
             Step::TakeClient(id) => {

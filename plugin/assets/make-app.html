@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Make your Spotify app for the car radio</title>
+<style>
+body{font-family:system-ui,sans-serif;background:#121212;color:#fff;margin:0;line-height:1.5}
+main{max-width:46em;margin:0 auto;padding:2.5em 1.5em 4em}
+h1{font-size:1.9em;margin:0 0 .3em}h2{font-size:1.25em;margin:0 0 .5em}
+p,li{color:#b3b3b3}b,strong{color:#fff}a{color:#1ed760}
+section{background:#1f1f1f;border-radius:12px;padding:1.4em 1.6em;margin:1.2em 0}
+ol{padding-left:1.3em;margin:.4em 0}li{margin:.55em 0}
+code{background:#2a2a2a;color:#fff;border-radius:6px;padding:.15em .45em;font-size:.95em}
+button,.go{font:inherit;font-weight:700;background:#1ed760;color:#000;border:0;border-radius:2em;padding:.7em 1.6em;cursor:pointer;text-decoration:none;display:inline-block}
+button.small{font-weight:600;background:#2a2a2a;color:#fff;padding:.25em .9em;margin-left:.4em;font-size:.9em}
+.done{color:#1ed760;font-weight:600;margin-left:.6em}small{color:#7a7a7a;display:block;margin-top:.8em}
+</style></head><body><main>
+<h1>Make your Spotify app</h1>
+<p>Once, about two minutes. Spotify lets one developer app serve five people at most, so the car radio cannot bring a shared one: the list of your playlists, podcasts and albums is read through an app of <b>your own</b> on Spotify's developer page. It is free; you need Spotify Premium. Choose one of the two ways.</p>
+
+<section>
+<h2>A. Have the form filled in for you</h2>
+<p>Press the button, go back to the game and press the <b>Spotify library</b> row again. Your browser opens Spotify's developer page and the form fills itself in. You tick the box about Spotify's Developer Terms and press <b>Save</b>; the app's Client ID is then read off the page and the login opens by itself.</p>
+<button id="fill">Fill it in for me</button><span class="done" id="fill-done"></span>
+<small>What does it: a small PowerShell script, <code>connect-app.ps1</code>, in the same folder as this page; you can read it. It looks at pages of developer.spotify.com only, never opens the client secret and sends nothing anywhere. It works in Chrome, Edge, Brave and Opera.</small>
+</section>
+
+<section>
+<h2>B. Do it yourself</h2>
+<ol>
+<li>Open <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">developer.spotify.com/dashboard</a> and log in with your Spotify account.</li>
+<li>Press <b>Create app</b>.</li>
+<li><b>App name</b> and <b>App description</b>: anything you like, for example <code>GTA VI car radio</code> <button class="small" data-copy="GTA VI car radio">Copy</button> and <code>My playlists on the car radio of my game</code> <button class="small" data-copy="My playlists on the car radio of my game">Copy</button>. <b>Website</b> stays empty.</li>
+<li><b>Redirect URI</b>: exactly <code>http://127.0.0.1:5588/login</code> <button class="small" data-copy="http://127.0.0.1:5588/login">Copy</button> then press <b>Add</b>. No slash at the end, <code>http</code> not <code>https</code>.</li>
+<li>If the form asks which API you plan to use, tick <b>Web API</b>.</li>
+<li>Tick <b>I understand and agree with Spotify's Developer Terms of Service and Design Guidelines</b> and press <b>Save</b>.</li>
+<li>On your app's page, copy the <b>Client ID</b> (32 letters and digits) with the copy button beside it. Leave the <b>client secret</b> alone: it is never needed, and nobody should ask you for it.</li>
+<li>Go back to the game and press the <b>Spotify library</b> row again: it takes the Client ID from the clipboard and opens the login.</li>
+</ol>
+</section>
+
+<section>
+<h2>Then, either way: the login</h2>
+<p>A page opens with one button, <b>Continue to Spotify</b>; press it, then <b>Agree</b> on Spotify's page. That is all: the library shows up in the game.</p>
+<small>If Spotify says "INVALID_CLIENT: Invalid redirect URI", the redirect address of step 4 is not exactly as above: open your app on the developer page, Edit, and correct it. If Spotify says "Something went wrong" after Agree, reload that page (F5) and press Agree again.</small>
+</section>
+<script>
+function copy(text, then) {
+  var done = function () { if (then) { then(); } };
+  if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(text).then(done, function () { old(text); done(); }); } else { old(text); done(); }
+}
+function old(text) {
+  var box = document.createElement("textarea");
+  box.value = text; document.body.appendChild(box); box.select();
+  try { document.execCommand("copy"); } catch (error) {}
+  document.body.removeChild(box);
+}
+document.getElementById("fill").onclick = function () {
+  copy("{fill}", function () { document.getElementById("fill-done").textContent = "Chosen. Now press the Spotify library row in the game."; });
+};
+Array.prototype.forEach.call(document.querySelectorAll("button[data-copy]"), function (button) {
+  button.onclick = function () { copy(button.getAttribute("data-copy"), function () { button.textContent = "Copied"; setTimeout(function () { button.textContent = "Copy"; }, 1500); }); };
+});
+</script>
+</main></body></html>
