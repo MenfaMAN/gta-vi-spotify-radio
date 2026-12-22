@@ -3,6 +3,8 @@
 **Play your Spotify in GTA VI (GTA 6): your playlists, albums and podcasts on the in-game car radio,
 with your library inside the game's own radio menu. A free, open-source mod.**
 
+**[Download the latest release](https://github.com/MenfaMAN/gta-vi-spotify-radio/releases/latest)** · [What you get](#what-you-get) · [Install](#download)
+
 Hold the radio button, land on the Spotify tile, and your library opens right under the radio bar:
 covers, playlists, podcasts, albums, what is playing. Pick with the triggers, keep driving. The sound
 comes out of the car like any other station, and podcast episodes can have subtitles on the game's own
@@ -16,6 +18,12 @@ subtitle line.
 > Take-Two. It comes with no warranty, its authors are not liable for anything that comes of using it,
 > and what happens to your Spotify account and your copy of the game is your own responsibility. Read
 > the [disclaimer](DISCLAIMER.md) before you install; installing means you accept it.
+
+**Is this the one for you?** If all you want is for whatever your Spotify app is playing to come out of
+the car radio, there are simpler mods for that with nothing to set up. This one is for choosing *inside
+the game*: your playlists, albums, podcasts and what you played lately, with covers, picked with the pad,
+without the Spotify app open. The price is a one-time set-up of a few minutes on Spotify's developer page,
+which the game's Settings page leads you through.
 
 ## Install it with an AI agent
 
