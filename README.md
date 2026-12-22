@@ -1,9 +1,12 @@
 # Spotify for GTA VI
 
+[![Latest release](https://img.shields.io/github/v/release/MenfaMAN/gta-vi-spotify-radio?label=release&color=ff6eb4)](https://github.com/MenfaMAN/gta-vi-spotify-radio/releases/latest)
+[![Licence: AGPL-3.0-only](https://img.shields.io/badge/licence-AGPL--3.0--only-555)](LICENSE)
+
 **Play your Spotify in GTA VI (GTA 6): your playlists, albums and podcasts on the in-game car radio,
 with your library inside the game's own radio menu. A free, open-source mod.**
 
-**[Download the latest release](https://github.com/MenfaMAN/gta-vi-spotify-radio/releases/latest)** · [What you get](#what-you-get) · [Install](#download)
+**[Website](https://menfaman.github.io/gta-vi-spotify-radio/)** · **[Download the latest release](https://github.com/MenfaMAN/gta-vi-spotify-radio/releases/latest)** · [Install](#install) · [What you get](#what-you-get) · [Controls](#controls)
 
 Hold the radio button, land on the Spotify tile, and your library opens right under the radio bar:
 covers, playlists, podcasts, albums, what is playing. Pick with the triggers, keep driving. The sound
@@ -25,6 +28,26 @@ the game*: your playlists, albums, podcasts and what you played lately, with cov
 without the Spotify app open. The price is a one-time set-up of a few minutes on Spotify's developer page,
 which the game's Settings page leads you through.
 
+## Install
+
+With the game closed:
+
+1. **Have the VISE loader** in the folder that has `vodka.exe`:
+   [runner bundle 0.9.5](https://github.com/letilav0/VISE/releases/tag/v0.9.5) (see
+   [What you need](#what-you-need)).
+2. **Unpack the zip.** Take `gta-vi-spotify-radio-<version>.zip` from
+   [Releases](https://github.com/MenfaMAN/gta-vi-spotify-radio/releases/latest) and unpack it into that same folder. An
+   update is the same: unpack the newer zip over the old files; your settings and your login stay.
+3. **Connect Spotify, once, in the game.** Get in a car, hold the radio button and go to the Spotify
+   tile. The panel opens on **Settings** and leads you through it, one press at a time
+   ([the steps in full](#connect-spotify-once-in-the-game)).
+
+The zip holds the plugin (`plugins/spotify_radio.asi`), the licence, the disclaimer and an `INSTALL.txt`
+with the same steps. It holds no settings file: the plugin writes `plugins/spotify_radio.ini` with the
+defaults at its first start, and an update leaves yours alone. If you play with frame generation, have
+`enable_overlay = false` and `frame_gen_compat = safe` in `vise.ini`. The zip is made by
+`python tools/release.py` from this source; the release page gives its SHA-256.
+
 ## Install it with an AI agent
 
 Paste this to your AI agent, with your own folder in it. It installs the ready-made download, so
@@ -36,8 +59,8 @@ and follow "Install from the release" for my game folder "<the folder that has v
 closed. Show me the disclaimer first, then tell me what to do in the game to connect my Spotify account.
 ```
 
-Or do it yourself: [Download](#download) is a zip to unpack, [Install](#install) builds it from the
-source in three commands.
+Or do it yourself: [Install](#install) above is a zip to unpack, and
+[Build it from the source](#build-it-from-the-source) is three commands.
 
 > The pictures are the
 > plugin's demo mode (`demo = yes`): a library of well-known songs, albums and
@@ -66,7 +89,8 @@ source in three commands.
   [LRCLIB](https://lrclib.net), a free collection kept by its community: when a song starts, its
   title, first artist and length are asked there (nothing else, and nothing when the setting is
   off), and what comes back is kept on your PC. A song LRCLIB does not have in time shows nothing.
-  The **Subtitles** row of the settings chooses: podcasts and songs, podcasts, songs, or off.
+  **Off until you switch it on:** the **Subtitles** row of the settings chooses podcasts, podcasts
+  and songs, songs, or off.
 - **Subtitles for podcasts.** Give the plugin `.srt` files for a show and its episodes get subtitles
   in time with the speech, on the game's own subtitle line, with a coloured speaker name as the game
   writes its own characters.
@@ -127,31 +151,69 @@ seconds, and `End` tunes the car you sit in to the station without the menu. Eve
 - **Spotify Premium**, Spotify's headless player **Soloist** and an API key for it from Spotify for
   Developers. The settings page in the game leads you to both.
 - Windows. To build it yourself also [Rust](https://rustup.rs) and Python 3.11 or later; the
-  [download](#download) needs neither.
+  [download](#install) needs neither.
 - A pad is optional; the mod was built and tried with an Xbox Series pad.
 
 Want a look first? Install with `--demo` (or set `demo = yes` in the settings file): the panel shows
 the demo library of the pictures above and works without Spotify, Soloist or an account. Nothing is
 played in it.
 
-## Download
+## Connect Spotify, once, in the game
 
-No building: take `gta-vi-spotify-radio-<version>.zip` from
-[Releases](https://github.com/MenfaMAN/gta-vi-spotify-radio/releases/latest) and, with the game closed, unpack it into the
-folder that has `vodka.exe`. The VISE loader has to be in that folder already (runner bundle 0.9.5, see
-[What you need](#what-you-need)).
+Get in a car, hold the radio button and go to the Spotify
+tile. With nothing connected yet the panel opens on **Settings**; its first two rows lead you
+through it, one press at a time:
+- **Spotify player.** The first press downloads Spotify's Soloist player and opens the folder to
+  unpack it into. The next opens the key page: make your key there and copy it. Press again and the
+  key is given to the player and taken off the clipboard. Then pick **GTA VI car radio** once in the
+  Spotify app's device list; that pairs the car with your account.
+- **Spotify library.** Spotify wants every listener to have a developer app of their own (one
+  app serves five people at most). The first press opens a page in your browser with the two
+  ways of making yours; choose there, then press the row again:
+  - **Filled in for you.** Spotify's developer page opens and the form fills itself in (name,
+    description, redirect address). You tick the box about Spotify's Developer Terms and press
+    **Save**; that agreement is yours to make. The mod reads the new app's Client ID off the page
+    by itself.
+  - **By yourself.** On [developer.spotify.com/dashboard](https://developer.spotify.com/dashboard):
+    **Create app**, any name and description, redirect URI exactly `http://127.0.0.1:5588/login`
+    (then **Add**), **Web API** if it asks which API, tick the terms box, **Save**. Copy the
+    app's **Client ID** (never the client secret) and press the row again.
 
-The zip holds the plugin (`plugins/spotify_radio.asi`), the licence, the disclaimer and an `INSTALL.txt`
-with the same steps. It holds no settings file: the plugin writes `plugins/spotify_radio.ini` with the
-defaults at its first start, and an update leaves yours alone. If you play with frame generation, have
-`enable_overlay = false` and `frame_gen_compat = safe` in `vise.ini`. Then go on at step 5 of
-[Install](#install): connecting Spotify, once, in the game.
+  Then a page opens with one button, **Continue to Spotify**: press it, then **Agree** on
+  Spotify's page. (The button is there because Spotify's Agree fails with "Something went wrong"
+  the first time its page is loaded in a tab; the button loads it twice for you. Should you see
+  that error anyway, reload the page with F5 and press Agree again.) The form-filling works in Chrome, Edge, Brave and Opera (a small PowerShell script,
+  `connect-app.ps1` beside the player, reads only pages of developer.spotify.com and never opens
+  the client secret); it runs only if you choose it. It asks to read your playlists, saved shows and albums and
+  what you played recently (for Home), and to see and start playback on your devices. No client secret is used, and the login is stored in one
+  file on your PC.
 
-The zip is made by `python tools/release.py` from this source; the release page gives its SHA-256.
+The same by hand, if you prefer: `soloist\bin\soloist.exe setup-api-key --data-dir soloist\data`
+and `target\release\spauth.exe login <client id> soloist\library.json`.
 
-## Install
+## Subtitles for a podcast
 
-To build it from the source instead. With the game closed:
+Spotify does not hand out what is said in an episode, so the lines are yours to bring: `.srt` files,
+written by you, by the show, or by a speech-to-text tool from a recording you have. Keep a folder for
+each show, named as the show is on Spotify, and in it a file for each episode, named by the episode's
+number or by its title:
+
+```
+Subtitles/
+  Ideas at Idle/
+    012.srt                       "Episode #012 ..." , "Episode 12: ..." or "Ep. 12 ..."
+    A Special - Live.srt          an episode without a number, by its title
+```
+
+Then name the outer folder in `local.json` (`"settings": {"subtitles_folder": "D:/Podcasts/Subtitles"}`)
+or straight in the settings file, and reinstall. `speaker = ...` puts a name before each line and
+`speaker_color` gives it one of the game's colours; `subtitle_delay` moves the lines earlier or later.
+The **Subtitles** row of the settings page in the game switches them on and off, with or without the
+lyrics of songs.
+
+## Build it from the source
+
+Instead of the download. With the game closed:
 
 ```
 git clone https://github.com/MenfaMAN/gta-vi-spotify-radio
@@ -178,61 +240,10 @@ What it does, if you would rather do it by hand:
    replaced. `python tools/install.py status` shows them; `python tools/install.py uninstall` removes
    exactly those files.
 
-Then, once:
-
-5. **Connect Spotify, once, in the game.** Get in a car, hold the radio button and go to the Spotify
-   tile. With nothing connected yet the panel opens on **Settings**; its first two rows lead you
-   through it, one press at a time:
-   - **Spotify player.** The first press downloads Spotify's Soloist player and opens the folder to
-     unpack it into. The next opens the key page: make your key there and copy it. Press again and the
-     key is given to the player and taken off the clipboard. Then pick **GTA VI car radio** once in the
-     Spotify app's device list; that pairs the car with your account.
-   - **Spotify library.** Spotify wants every listener to have a developer app of their own (one
-     app serves five people at most). The first press opens a page in your browser with the two
-     ways of making yours; choose there, then press the row again:
-     - **Filled in for you.** Spotify's developer page opens and the form fills itself in (name,
-       description, redirect address). You tick the box about Spotify's Developer Terms and press
-       **Save**; that agreement is yours to make. The mod reads the new app's Client ID off the page
-       by itself.
-     - **By yourself.** On [developer.spotify.com/dashboard](https://developer.spotify.com/dashboard):
-       **Create app**, any name and description, redirect URI exactly `http://127.0.0.1:5588/login`
-       (then **Add**), **Web API** if it asks which API, tick the terms box, **Save**. Copy the
-       app's **Client ID** (never the client secret) and press the row again.
-
-     Then a page opens with one button, **Continue to Spotify**: press it, then **Agree** on
-     Spotify's page. (The button is there because Spotify's Agree fails with "Something went wrong"
-     the first time its page is loaded in a tab; the button loads it twice for you. Should you see
-     that error anyway, reload the page with F5 and press Agree again.) The form-filling works in Chrome, Edge, Brave and Opera (a small PowerShell script,
-     `connect-app.ps1` beside the player, reads only pages of developer.spotify.com and never opens
-     the client secret); it runs only if you choose it. It asks to read your playlists, saved shows and albums and
-     what you played recently (for Home), and to see and start playback on your devices. No client secret is used, and the login is stored in one
-     file on your PC.
-
-   The same by hand, if you prefer: `soloist\bin\soloist.exe setup-api-key --data-dir soloist\data`
-   and `target\release\spauth.exe login <client id> soloist\library.json`.
+Then [connect Spotify](#connect-spotify-once-in-the-game), once.
 
 `vise.ini` is installed with `enable_overlay = false` and `frame_gen_compat = safe`. Keep it that way:
 with the loader's overlay on, frame generation goes off.
-
-## Subtitles for a podcast
-
-Spotify does not hand out what is said in an episode, so the lines are yours to bring: `.srt` files,
-written by you, by the show, or by a speech-to-text tool from a recording you have. Keep a folder for
-each show, named as the show is on Spotify, and in it a file for each episode, named by the episode's
-number or by its title:
-
-```
-Subtitles/
-  Ideas at Idle/
-    012.srt                       "Episode #012 ..." , "Episode 12: ..." or "Ep. 12 ..."
-    A Special - Live.srt          an episode without a number, by its title
-```
-
-Then name the outer folder in `local.json` (`"settings": {"subtitles_folder": "D:/Podcasts/Subtitles"}`)
-or straight in the settings file, and reinstall. `speaker = ...` puts a name before each line and
-`speaker_color` gives it one of the game's colours; `subtitle_delay` moves the lines earlier or later.
-The **Subtitles** row of the settings page in the game switches them on and off, with or without the
-lyrics of songs.
 
 ## How it works
 

@@ -1,0 +1,397 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spotify for GTA VI: your Spotify on the in-game car radio</title>
+<meta name="description" content="A free, open-source mod that puts your Spotify playlists, albums and podcasts on the car radio in GTA VI (GTA 6), with your library in the game's own radio menu and lyrics on the subtitle line.">
+<meta property="og:title" content="Spotify for GTA VI">
+<meta property="og:description" content="Your Spotify playlists, albums and podcasts on the car radio in GTA VI, picked inside the game's own radio menu. Free and open source.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://raw.githubusercontent.com/MenfaMAN/gta-vi-spotify-radio/main/docs/media/home.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#0c0b10">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230c0b10'/%3E%3Ccircle cx='16' cy='16' r='8' fill='none' stroke='%23ff6eb4' stroke-width='3'/%3E%3Ccircle cx='16' cy='16' r='2.5' fill='%23ff6eb4'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --ground: #0c0b10;
+    --raised: #15131b;
+    --line: #2b2834;
+    --ink: #f4f1ee;
+    --soft: #b9b3be;
+    --dim: #857f8e;
+    --accent: #ff6eb4; /* the mod's own highlight colour */
+    --on-accent: #1d0a13;
+    --page: 1180px;
+    --gap: clamp(20px, 4vw, 56px);
+    --face: "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+    --head: "Segoe UI Variable Display", "Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+    --code: "Cascadia Mono", Consolas, "SF Mono", Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; overflow-x: clip; }
+  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+  body { margin: 0; background: var(--ground); color: var(--ink); font: 17px/1.6 var(--face); -webkit-font-smoothing: antialiased; overflow-x: hidden; }
+  img, video { display: block; max-width: 100%; height: auto; }
+  a { color: inherit; text-decoration-color: color-mix(in srgb, var(--accent) 70%, transparent); text-underline-offset: 3px; }
+  a:hover { color: var(--accent); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
+  .wrap { width: min(var(--page), 100% - 2 * var(--gap)); margin-inline: auto; }
+  h1, h2, h3 { font-family: var(--head); font-weight: 700; letter-spacing: -0.02em; line-height: 1.08; margin: 0; text-wrap: balance; }
+  h1 { font-size: clamp(40px, 6.2vw, 76px); }
+  h2 { font-size: clamp(28px, 3.6vw, 44px); }
+  h3 { font-size: 20px; letter-spacing: -0.01em; }
+  p { margin: 0; text-wrap: pretty; }
+  .kicker { font-size: 13px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; color: var(--accent); margin-bottom: 14px; }
+  .soft { color: var(--soft); }
+  .dim { color: var(--dim); }
+
+  /* top bar */
+  .bar { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 22px 0; }
+  .name { font-family: var(--head); font-weight: 700; letter-spacing: -0.01em; text-decoration: none; display: flex; align-items: center; gap: 10px; }
+  .name i { width: 14px; height: 14px; border-radius: 50%; border: 3px solid var(--accent); display: inline-block; }
+  .bar nav { display: flex; gap: clamp(14px, 3vw, 30px); font-size: 15px; }
+  .bar nav a { text-decoration: none; color: var(--soft); padding: 10px 0; }
+  .bar nav a:hover { color: var(--ink); }
+  @media (max-width: 560px) { .bar nav a.wide { display: none; } }
+
+  /* opening */
+  .open { position: relative; padding: clamp(28px, 6vw, 80px) 0 clamp(40px, 7vw, 96px); }
+  .open::before { content: ""; position: absolute; inset: -160px -20vw auto auto; width: 90vw; height: 760px; pointer-events: none; z-index: -1;
+    background: radial-gradient(closest-side, rgba(255, 110, 180, 0.17), rgba(255, 150, 90, 0.05) 60%, transparent); }
+  .open .grid { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: var(--gap); align-items: center; }
+  .open p.lead { font-size: clamp(18px, 1.7vw, 21px); color: var(--soft); margin-top: 22px; max-width: 34em; }
+  .go { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 30px; }
+  .button { display: inline-flex; align-items: center; gap: 10px; min-height: 50px; padding: 0 22px; border-radius: 999px; font-weight: 600; text-decoration: none; border: 1px solid var(--line); background: transparent; color: var(--ink); cursor: pointer; font: inherit; font-weight: 600; }
+  .button:hover { border-color: var(--soft); color: var(--ink); }
+  .button.main { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  .button.main:hover { background: #ff86c1; border-color: #ff86c1; color: var(--on-accent); }
+  .button small { font-weight: 500; opacity: 0.75; font-size: 14px; }
+  .needs { margin-top: 22px; font-size: 14.5px; color: var(--dim); max-width: 36em; }
+  .shot { border-radius: 14px; border: 1px solid var(--line); background: var(--raised); overflow: hidden; box-shadow: 0 30px 80px -30px rgba(0, 0, 0, 0.9); }
+  .open .shot { width: 128%; max-width: none; }
+  @media (max-width: 900px) {
+    .open .grid { grid-template-columns: 1fr; }
+    .open .shot { width: 100%; }
+  }
+
+  /* the clip */
+  .clip { padding-bottom: clamp(48px, 8vw, 110px); }
+  .clip video { width: 100%; aspect-ratio: 16 / 9; background: #000; }
+  .clip p { margin-top: 14px; font-size: 14.5px; }
+
+  /* what it does: a picture and its words, side by side */
+  .part { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: var(--gap); align-items: center; padding: clamp(36px, 6vw, 84px) 0; border-top: 1px solid var(--line); }
+  .part.turned > .shot, .part.turned > .pair { order: 2; }
+  .part p { color: var(--soft); margin-top: 16px; }
+  .part ul { margin: 18px 0 0; padding: 0; list-style: none; font-size: 15.5px; color: var(--soft); }
+  .part li { padding: 9px 0; border-top: 1px solid var(--line); }
+  .part li b { color: var(--ink); font-weight: 600; }
+  .pair { display: grid; gap: 14px; }
+  @media (max-width: 900px) {
+    .part { grid-template-columns: 1fr; }
+    .part.turned > .shot, .part.turned > .pair { order: 0; }
+  }
+  .wide-shot { padding: clamp(36px, 6vw, 84px) 0; border-top: 1px solid var(--line); }
+  .wide-shot .words { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: var(--gap); align-items: end; margin-bottom: 28px; }
+  .wide-shot .words p { color: var(--soft); }
+  @media (max-width: 900px) { .wide-shot .words { grid-template-columns: 1fr; gap: 16px; } }
+
+  /* plain facts in a row */
+  .facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; border-top: 1px solid var(--line); }
+  .facts div { padding: 30px 28px 34px 0; }
+  .facts div + div { padding-left: 28px; border-left: 1px solid var(--line); }
+  .facts p { color: var(--soft); font-size: 15.5px; margin-top: 10px; }
+  @media (max-width: 800px) {
+    .facts { grid-template-columns: 1fr; }
+    .facts div + div { padding-left: 0; border-left: 0; border-top: 1px solid var(--line); }
+  }
+
+  /* which one is for you */
+  .choose { padding: clamp(40px, 7vw, 96px) 0; border-top: 1px solid var(--line); }
+  .choose .two { display: grid; grid-template-columns: 1fr 1fr; gap: var(--gap); margin-top: 30px; }
+  .choose h3 { margin-bottom: 10px; }
+  .choose p { color: var(--soft); }
+  @media (max-width: 800px) { .choose .two { grid-template-columns: 1fr; } }
+
+  /* install */
+  .install { background: var(--raised); border-block: 1px solid var(--line); padding: clamp(44px, 7vw, 100px) 0; }
+  .install .two { display: grid; grid-template-columns: minmax(0, 6fr) minmax(0, 6fr); gap: var(--gap); margin-top: 34px; align-items: start; }
+  @media (max-width: 900px) { .install .two { grid-template-columns: 1fr; } }
+  ol.steps { margin: 16px 0 0; padding: 0; list-style: none; counter-reset: step; }
+  ol.steps li { counter-increment: step; position: relative; padding: 14px 0 14px 46px; border-top: 1px solid var(--line); color: var(--soft); }
+  ol.steps li::before { content: counter(step); position: absolute; left: 0; top: 13px; width: 30px; height: 30px; border-radius: 50%; border: 1px solid var(--line); display: grid; place-items: center; font-size: 14px; font-weight: 600; color: var(--ink); }
+  ol.steps b { color: var(--ink); font-weight: 600; }
+  code { font: 0.9em var(--code); background: rgba(255, 255, 255, 0.07); padding: 0.12em 0.4em; border-radius: 5px; }
+  .paste { margin-top: 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--ground); overflow: hidden; }
+  .paste pre { margin: 0; padding: 18px 20px; font: 14px/1.6 var(--code); white-space: pre-wrap; color: var(--ink); }
+  .paste .foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 10px 8px 20px; border-top: 1px solid var(--line); font-size: 14px; color: var(--dim); }
+  .paste .button { min-height: 44px; padding: 0 16px; font-size: 14.5px; }
+  .need { margin-top: clamp(34px, 5vw, 56px); display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 9fr); gap: var(--gap); padding-top: 28px; border-top: 1px solid var(--line); }
+  .need ul { margin: 0; padding: 0; list-style: none; columns: 2; column-gap: var(--gap); font-size: 15.5px; color: var(--soft); }
+  .need li { padding: 0 0 12px; break-inside: avoid; }
+  .need li b { color: var(--ink); font-weight: 600; }
+  @media (max-width: 800px) { .need { grid-template-columns: 1fr; gap: 14px; } .need ul { columns: 1; } }
+
+  /* controls */
+  .controls { padding: clamp(44px, 7vw, 96px) 0; }
+  .controls .two { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); gap: var(--gap); align-items: start; }
+  @media (max-width: 900px) { .controls .two { grid-template-columns: 1fr; } }
+  .controls p { color: var(--soft); margin-top: 16px; }
+  table { width: 100%; border-collapse: collapse; font-size: 15.5px; }
+  th { text-align: left; font-weight: 600; font-size: 13px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--dim); padding: 0 12px 10px 0; }
+  td { padding: 13px 12px 13px 0; border-top: 1px solid var(--line); color: var(--soft); vertical-align: top; }
+  kbd { font: 600 13px var(--code); color: var(--ink); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 6px; padding: 2px 7px; white-space: nowrap; }
+
+  /* the small print */
+  .small { border-top: 1px solid var(--line); padding: clamp(40px, 6vw, 80px) 0; }
+  .small .two { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); gap: var(--gap); }
+  @media (max-width: 900px) { .small .two { grid-template-columns: 1fr; gap: 18px; } }
+  .small ul { margin: 0; padding: 0; list-style: none; color: var(--soft); font-size: 15.5px; }
+  .small li { padding: 12px 0; border-top: 1px solid var(--line); }
+  .small li:first-child { border-top: 0; padding-top: 0; }
+  .small li b { color: var(--ink); font-weight: 600; }
+  footer { border-top: 1px solid var(--line); padding: 28px 0 48px; font-size: 14px; color: var(--dim); }
+  footer .row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px 28px; }
+  footer p + p { margin-top: 10px; }
+  p.kicker { color: var(--accent); margin-top: 0; }
+  td:first-child, td:nth-child(2) { white-space: nowrap; }
+  @media (max-width: 560px) { td:first-child, td:nth-child(2) { white-space: normal; } table { font-size: 14.5px; } }
+</style>
+</head>
+<body>
+
+<header class="wrap bar">
+  <a class="name" href="#top"><i></i>Spotify for GTA VI</a>
+  <nav>
+    <a class="wide" href="#what">What you get</a>
+    <a class="wide" href="#controls">Controls</a>
+    <a href="#install">Install</a>
+    <a href="https://github.com/MenfaMAN/gta-vi-spotify-radio">GitHub</a>
+  </nav>
+</header>
+
+<main id="top">
+
+<section class="open">
+  <div class="wrap grid">
+    <div>
+      <p class="kicker">A free, open-source mod</p>
+      <h1>Your Spotify, on the car radio in GTA&nbsp;VI.</h1>
+      <p class="lead">Hold the radio button, land on the Spotify tile, and your library opens under the radio bar: playlists, albums and podcasts with their covers. Pick with the triggers and keep driving.</p>
+      <div class="go">
+        <a class="button main" href="https://github.com/MenfaMAN/gta-vi-spotify-radio/releases/latest">Download <small id="version">the latest release</small></a>
+        <a class="button" href="https://github.com/MenfaMAN/gta-vi-spotify-radio">Source on GitHub</a>
+      </div>
+      <p class="needs">For GTA VI build 1.0.2.1 on PC under VODKA with the VISE loader, on Windows, with Spotify Premium. Unofficial and at your own risk: read the <a href="#disclaimer">disclaimer</a> first.</p>
+    </div>
+    <a class="shot" href="media/home.jpg"><img src="media/home.jpg" width="1920" height="1080" alt="The Spotify panel under GTA VI's radio menu, on its Home page: tiles of what was played lately and shelves of playlists"></a>
+  </div>
+</section>
+
+<section class="clip wrap">
+  <div class="shot">
+    <video controls muted playsinline preload="none" poster="media/library.jpg" width="1280" height="720">
+      <source src="media/demo.mp4" type="video/mp4">
+    </video>
+  </div>
+  <p class="dim">A minute of the panel being walked with the pad. No sound: the pictures show a demo library, and nothing is played in it.</p>
+</section>
+
+<div id="what" class="wrap">
+
+  <section class="part">
+    <a class="shot" href="media/library.jpg"><img loading="lazy" src="media/library.jpg" width="1920" height="1080" alt="Playlists as a grid of covers in the GTA VI radio menu"></a>
+    <div>
+      <p class="kicker">In the radio menu</p>
+      <h2>Your library, where the stations are.</h2>
+      <p>The panel appears by itself when the menu is on the Spotify station and goes away with it. No extra button, no second screen, no app to keep open.</p>
+      <ul>
+        <li><b>Home</b> with what you played lately, then shelves of your playlists, shows and albums.</li>
+        <li><b>Playlists, Liked Songs and albums</b> as covers; open one for its songs, with Play and Shuffle.</li>
+        <li><b>Now playing</b> with cover, progress and time, always one press away.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="wide-shot">
+    <div class="words">
+      <div>
+        <p class="kicker">On the subtitle line</p>
+        <h2>Lyrics, in time with the song.</h2>
+      </div>
+      <p>The words of the song that plays, line by line, on the game's own subtitle line. Spotify does not hand its lyrics to other programs, so they come from <a href="https://lrclib.net">LRCLIB</a>, a free collection kept by its community: a song's title, first artist and length are asked there, and nothing else. A song LRCLIB does not have shows nothing. Off until you switch it on, with one row in Settings.</p>
+    </div>
+    <a class="shot" href="media/lyrics.jpg"><img loading="lazy" src="media/lyrics.jpg" width="1920" height="1080" alt="A line of a song's lyrics on GTA VI's subtitle line while driving"></a>
+  </section>
+
+  <section class="part turned">
+    <div class="pair">
+      <a class="shot" href="media/podcast.jpg"><img loading="lazy" src="media/podcast.jpg" width="1920" height="1080" alt="The episodes of a podcast in the panel, each with its length and how far it was heard"></a>
+      <a class="shot" href="media/subtitles.jpg"><img loading="lazy" src="media/subtitles.jpg" width="1920" height="1080" alt="A podcast's subtitle with a coloured speaker name on the game's subtitle line"></a>
+    </div>
+    <div>
+      <p class="kicker">Podcasts</p>
+      <h2>Episodes, with how far you got.</h2>
+      <p>Your saved shows and their episodes, newest first, each with its length and what you have heard of it.</p>
+      <p>Bring <code>.srt</code> files for a show and its episodes get subtitles in time with the speech, with a coloured speaker name, as the game writes its own characters.</p>
+    </div>
+  </section>
+
+  <section class="part">
+    <a class="shot" href="media/settings.jpg"><img loading="lazy" src="media/settings.jpg" width="1920" height="1080" alt="The settings page of the Spotify panel in the radio menu"></a>
+    <div>
+      <p class="kicker">Settings</p>
+      <h2>Set up from inside the game.</h2>
+      <p>The same panel has a settings page. It says what is still missing and its button does the next step: opens the right web page, takes the key you copied there, opens the login.</p>
+      <p>Also there: whose words go on the subtitle line, a volume boost, how much of the game shows through the panel, and its colour.</p>
+    </div>
+  </section>
+
+  <section class="facts">
+    <div>
+      <h3>Sound through the game's radio</h3>
+      <p>Spotify's own player plays; its sound is fed through the game's radio engine, with the car's acoustics and the radio volume. Your speakers stay silent for it.</p>
+    </div>
+    <div>
+      <h3>Frame generation left alone</h3>
+      <p>Nothing is drawn over the game from outside. The panel is handed to the game as textures and drawn by its own UI pass, so DLSS frame generation keeps running.</p>
+    </div>
+    <div>
+      <h3>Made for the pad</h3>
+      <p>The left thumb holds the radio menu open, so everything else is on the right hand: triggers move, X picks, Y goes back. Every action has a key too.</p>
+    </div>
+  </section>
+
+  <section class="choose">
+    <p class="kicker">Before you install</p>
+    <h2>Is this the one for you?</h2>
+    <div class="two">
+      <div>
+        <h3>Yes, if you want to choose inside the game</h3>
+        <p>Playlists, albums, podcasts and what you played lately, with covers, picked with the pad, without the Spotify app open. The price is a one-time set-up of a few minutes on Spotify's developer page, which the settings page leads you through.</p>
+      </div>
+      <div>
+        <h3>No, if you only want the app's sound in the car</h3>
+        <p>If all you want is for whatever your Spotify app is playing to come out of the car radio, there are simpler mods for that with nothing to set up. Use one of those.</p>
+      </div>
+    </div>
+  </section>
+
+</div>
+
+<section class="install" id="install">
+  <div class="wrap">
+    <p class="kicker">Install</p>
+    <h2>Three steps, with the game closed.</h2>
+    <div class="two">
+      <div>
+        <h3>By hand</h3>
+        <ol class="steps">
+          <li><b>Have the VISE loader</b> in the folder that has <code>vodka.exe</code> (<a href="https://github.com/letilav0/VISE/releases/tag/v0.9.5">runner bundle 0.9.5</a>).</li>
+          <li><b>Unpack the zip</b> from the <a href="https://github.com/MenfaMAN/gta-vi-spotify-radio/releases/latest">latest release</a> into that same folder. An update is the same: unpack the new zip over the old files.</li>
+          <li><b>Connect Spotify, once, in the game.</b> Get in a car, hold the radio button and go to the Spotify tile. The panel opens on Settings and leads you through it.</li>
+        </ol>
+        <p class="dim" style="margin-top:16px;font-size:14.5px">Playing with frame generation? Have <code>enable_overlay = false</code> and <code>frame_gen_compat = safe</code> in <code>vise.ini</code>.</p>
+      </div>
+      <div>
+        <h3>Or hand it to your AI agent</h3>
+        <p class="soft" style="margin-top:16px">Paste this to it, with your own folder in it. It installs the ready-made download; nothing is built.</p>
+        <div class="paste">
+          <pre id="prompt">Install the "Spotify for GTA VI" mod from https://github.com/MenfaMAN/gta-vi-spotify-radio on this PC: read AGENTS.md there and follow "Install from the release" for my game folder "&lt;the folder that has vodka.exe&gt;", with the game closed. Show me the disclaimer first, then tell me what to do in the game to connect my Spotify account.</pre>
+          <div class="foot"><span id="copied" aria-live="polite">Three lines, one paste</span><button class="button" type="button" id="copy">Copy</button></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="need">
+      <h3>What you need</h3>
+      <ul>
+        <li><b>GTA VI, Xbox Series build 1.0.2.1, on PC.</b> The game is not part of this project and is not provided here. On any other build the plugin switches itself off.</li>
+        <li><b>The VODKA runner.</b> Made and tried on VODKA only. VISE also runs on other runners, so it may work there, but nobody has tried it.</li>
+        <li><b>VISE</b>, the loader the plugin runs under.</li>
+        <li><b>Spotify Premium</b>, Spotify's headless player and a developer app of your own. The settings page leads you to each.</li>
+        <li><b>Windows.</b> A pad is optional; the mod was built with an Xbox Series pad.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section class="controls wrap" id="controls">
+  <div class="two">
+    <div>
+      <p class="kicker">Controls</p>
+      <h2>All on the right hand.</h2>
+      <p>While the radio menu is held open on the station (D-pad Left). Each time it opens the highlight is on the now-playing card, so a quick <kbd>X</kbd> always pauses.</p>
+    </div>
+    <table>
+      <thead><tr><th>Pad</th><th>Keyboard</th><th>Does</th></tr></thead>
+      <tbody>
+        <tr><td><kbd>LT</kbd> <kbd>RT</kbd></td><td><kbd>,</kbd> <kbd>.</kbd></td><td>Move the highlight; hold to keep moving</td></tr>
+        <tr><td><kbd>X</kbd></td><td><kbd>P</kbd></td><td>Open or play what is highlighted; on the now-playing card, pause</td></tr>
+        <tr><td><kbd>Y</kbd></td><td><kbd>Home</kbd></td><td>Back; on the grid, the next kind: Home, Playlists, Podcasts, Albums, Settings</td></tr>
+        <tr><td>hold <kbd>X</kbd> + <kbd>LT</kbd> <kbd>RT</kbd></td><td><kbd>PageUp</kbd> <kbd>PageDown</kbd></td><td>Previous or next track</td></tr>
+        <tr><td>hold <kbd>Y</kbd> + <kbd>LT</kbd> <kbd>RT</kbd></td><td><kbd>[</kbd> <kbd>]</kbd></td><td>Volume</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="small wrap" id="disclaimer">
+  <div class="two">
+    <div>
+      <p class="kicker">Disclaimer</p>
+      <h2>Unofficial, and at your own risk.</h2>
+      <p class="soft" style="margin-top:16px">The short of <a href="https://github.com/MenfaMAN/gta-vi-spotify-radio/blob/main/DISCLAIMER.md">DISCLAIMER.md</a>, which is the one that counts. Installing means you accept it.</p>
+    </div>
+    <ul>
+      <li><b>Unofficial.</b> Not affiliated with, endorsed by or connected to Spotify, Rockstar Games, Take-Two Interactive, Microsoft, VODKA or VISE.</li>
+      <li><b>No warranty and no liability.</b> The mod is provided "as is". To the extent the law allows, its authors and contributors are not liable for any damage or loss from installing or using it: not for a Spotify key or account being revoked or closed, not for a game account, save or installation being banned or broken, not for anything else.</li>
+      <li><b>Your decision, your responsibility.</b> Using it may break Spotify's terms and the game's licence agreement. You use your own Spotify Premium account, your own developer key and your own copy of the game, and you answer for that. Whether it is allowed where you live is for you to find out; nothing here is legal advice.</li>
+      <li><b>Nothing of anyone else's is in the code.</b> No game files, no Spotify software or keys, no music, no cover files, and no way around copy protection. The pictures here show the game and covers that belong to their owners, only to illustrate what the mod does; ask and they are taken out.</li>
+      <li><b>Single player only.</b> Do not use it online. It is tied to one game build: a game update means the mod has to be updated too.</li>
+    </ul>
+  </div>
+</section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="row">
+      <p>Free software under the <a href="https://github.com/MenfaMAN/gta-vi-spotify-radio/blob/main/LICENSE">GNU Affero General Public License, version 3 only</a>.</p>
+      <p><a href="https://github.com/MenfaMAN/gta-vi-spotify-radio/issues">Report a problem</a> · <a href="https://github.com/MenfaMAN/gta-vi-spotify-radio/releases">All releases</a></p>
+    </div>
+    <p>Built on <a href="https://git.gtahub.st/EmberReD/viceradio">ViceRadio</a> by EmberReD and <a href="https://github.com/letilav0/VISE">VISE</a> by letilav0. All trademarks belong to their owners. No game files and no audio are distributed with this project.</p>
+  </div>
+</footer>
+
+<script>
+  // The Copy button of the prompt.
+  document.getElementById("copy").addEventListener("click", function () {
+    var text = document.getElementById("prompt").textContent;
+    var said = document.getElementById("copied");
+    var done = function () { said.textContent = "Copied"; setTimeout(function () { said.textContent = "Three lines, one paste"; }, 2500); };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, function () { said.textContent = "Select the text and copy it"; });
+    } else {
+      var range = document.createRange();
+      range.selectNodeContents(document.getElementById("prompt"));
+      var selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      said.textContent = "Selected: press Ctrl+C";
+    }
+  });
+  // The newest release's number on the download button; the button works without it.
+  fetch("https://api.github.com/repos/MenfaMAN/gta-vi-spotify-radio/releases/latest")
+    .then(function (answer) { return answer.ok ? answer.json() : null; })
+    .then(function (release) {
+      if (release && /^v?\d+(\.\d+)+$/.test(release.tag_name || "")) {
+        document.getElementById("version").textContent = release.tag_name.replace(/^v?/, "v");
+      }
+    })
+    .catch(function () {});
+</script>
+</body>
+</html>
