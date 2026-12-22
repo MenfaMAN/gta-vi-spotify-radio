@@ -1,20 +1,83 @@
 //! Where the listener is in their Spotify library, shown under the radio menu, and what the pad does there.
 //! The menu is held open with the left thumb, so everything is in one line the triggers walk along: what
-//! is playing, then the covers of a kind (playlists, podcasts, albums); inside one of them its Play and
-//! Shuffle buttons, then its songs or episodes. Nothing is drawn here: `screen` paints this.
+//! is playing, then the covers of a kind (Home, playlists, podcasts, albums); inside one of them its Play
+//! and Shuffle buttons, then its songs or episodes. Nothing is drawn here: `screen` paints this.
 
 use crate::library::{Library, Source};
-use crate::webapi::Entry;
+use crate::webapi::{Entry, LIKED};
 
-pub const TABS: [&str; 4] = ["Playlists", "Podcasts", "Albums", "Settings"];
+pub const TABS: [&str; 5] = ["Home", "Playlists", "Podcasts", "Albums", "Settings"];
+/// The first kind is a page as Spotify's own Home is: what was played lately, then shelves of the library.
+pub const HOME: usize = 0;
+pub const PLAYLISTS: usize = 1;
 /// The last kind is no part of the library: the rows of the station's settings.
-pub const SETTINGS: usize = 3;
+pub const SETTINGS: usize = 4;
+/// Home: the tiles at its top in a row and the rows of them, and the covers of a shelf.
+pub const TILE_COLUMNS: usize = 4;
+pub const TILE_ROWS: usize = 2;
+pub const SHELF: usize = 6;
 /// Covers in a row of the grid, rows of the grid in view, rows of a list in view.
 pub const COLUMNS: usize = 5;
 pub const GRID_ROWS: usize = 2;
 pub const LIST_ROWS: usize = 7;
 pub const BUTTONS: usize = 2;
-const LIKED: &str = "Liked Songs";
+
+/// A part of Home: the tiles at its top (they have no title), or a titled row of covers.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Shelf {
+    pub title: &'static str,
+    pub cards: Vec<Entry>,
+}
+
+/// Home, as far as its lists are known: what was played lately as tiles (while that is not known, the
+/// playlists stand in), what was played before that, then the first of each kind of the library.
+pub fn home(library: &Library) -> Vec<Shelf> {
+    let tiles = TILE_COLUMNS * TILE_ROWS;
+    let first = |source: &Source| library.get(source).rows.iter().take(SHELF).cloned().collect::<Vec<_>>();
+    let recent = library.recent().rows.clone();
+    let mut playlists: Vec<Entry> = library.liked_songs().map(liked).into_iter().chain(library.get(&Source::Playlists).rows.iter().cloned()).collect();
+    let mut shelves = Vec::new();
+    if recent.is_empty() {
+        let rest = playlists.split_off(tiles.min(playlists.len()));
+        shelves.push(Shelf { title: "", cards: std::mem::replace(&mut playlists, rest) });
+    } else {
+        shelves.push(Shelf { title: "", cards: recent.iter().take(tiles).cloned().collect() });
+        shelves.push(Shelf { title: "Recently played", cards: recent.iter().skip(tiles).take(SHELF).cloned().collect() });
+    }
+    playlists.truncate(SHELF);
+    shelves.extend([Shelf { title: "Your playlists", cards: playlists }, Shelf { title: "Your shows", cards: first(&Source::Shows) }, Shelf { title: "Your albums", cards: first(&Source::Albums) }]);
+    shelves.retain(|shelf| !shelf.cards.is_empty());
+    shelves
+}
+
+/// The part of Home the card numbered `at` is in, and which one of that part it is.
+pub fn shelf_of(shelves: &[Shelf], at: usize) -> (usize, usize) {
+    let mut before = 0;
+    for (number, shelf) in shelves.iter().enumerate() {
+        if at < before + shelf.cards.len() {
+            return (number, at - before);
+        }
+        before += shelf.cards.len();
+    }
+    (shelves.len().saturating_sub(1), shelves.last().map_or(0, |shelf| shelf.cards.len().saturating_sub(1)))
+}
+
+fn liked(uri: String) -> Entry {
+    Entry { title: LIKED.into(), by: "Playlist".into(), uri, ..Entry::default() }
+}
+
+/// What a card is, told by its URI.
+pub fn kind_of(uri: &str) -> Kind {
+    if uri.ends_with(":collection") {
+        Kind::Liked
+    } else if uri.contains(":show:") {
+        Kind::Show
+    } else if uri.contains(":album:") {
+        Kind::Album
+    } else {
+        Kind::Playlist
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Key {
@@ -87,7 +150,9 @@ impl Browser {
     /// pauses, as it always did. Where they were in the library is kept.
     pub fn rest(&mut self, library: &Library) {
         self.on_now = true;
-        if let Some(source) = self.source() {
+        if self.tab == HOME {
+            home(library);
+        } else if let Some(source) = self.source() {
             library.get(&source);
         }
     }
@@ -108,16 +173,20 @@ impl Browser {
 
     /// The list the kind in view is read from; the settings have none.
     fn source(&self) -> Option<Source> {
-        [Source::Playlists, Source::Shows, Source::Albums].get(self.tab).cloned()
+        self.tab.checked_sub(PLAYLISTS).and_then(|kind| [Source::Playlists, Source::Shows, Source::Albums].get(kind).cloned())
     }
 
-    /// The covers of the kind in view, as far as they are known. The liked songs lead the playlists.
+    /// The covers of the kind in view, as far as they are known. The liked songs lead the playlists; Home
+    /// is its parts one after the other.
     pub fn cards(&self, library: &Library) -> Vec<Entry> {
+        if self.tab == HOME {
+            return home(library).into_iter().flat_map(|shelf| shelf.cards).collect();
+        }
         let mut cards = Vec::new();
-        if self.tab == 0
+        if self.tab == PLAYLISTS
             && let Some(uri) = library.liked_songs()
         {
-            cards.push(Entry { title: LIKED.into(), by: "Playlist".into(), uri, ..Entry::default() });
+            cards.push(liked(uri));
         }
         if let Some(source) = self.source() {
             cards.extend(library.get(&source).rows.iter().cloned());
@@ -182,12 +251,7 @@ impl Browser {
             Key::Next => self.at[self.tab] = (at + 1).min(cards.len().saturating_sub(1)),
             Key::Take => {
                 if let Some(card) = cards.get(at) {
-                    let kind = match self.tab {
-                        0 if card.uri.ends_with(":collection") => Kind::Liked,
-                        0 => Kind::Playlist,
-                        1 => Kind::Show,
-                        _ => Kind::Album,
-                    };
+                    let kind = kind_of(&card.uri);
                     let source = if kind == Kind::Show { Source::Episodes(card.uri.clone()) } else { Source::Tracks(card.uri.clone()) };
                     library.get(&source);
                     // A show is opened to pick an episode; the rest to be played.
@@ -213,7 +277,7 @@ mod tests {
     #[test]
     fn the_triggers_walk_from_what_is_playing_through_the_covers_and_keep_the_cover_in_view() {
         let library = Library::with(&[(Source::Playlists, entries("playlist", 23)), (Source::Shows, entries("show", 2)), (Source::Albums, vec![])]);
-        let mut browser = Browser::default();
+        let mut browser = Browser::on(PLAYLISTS, 0);
         assert_eq!(browser.press(Key::Take, &library), Asked::Pause);
         browser.press(Key::Previous, &library);
         assert!(browser.on_now);
@@ -235,20 +299,50 @@ mod tests {
         assert!(browser.on_now);
         assert_eq!(browser.back_goes_to(), "Podcasts");
         browser.press(Key::Back, &library);
-        assert_eq!((browser.tab, browser.cards(&library).len(), browser.on_now), (1, 2, false));
+        assert_eq!((browser.tab, browser.cards(&library).len(), browser.on_now), (2, 2, false));
         browser.press(Key::Back, &library);
-        assert_eq!((browser.tab, browser.on_now, browser.back_goes_to()), (2, false, "Settings"));
+        assert_eq!((browser.tab, browser.on_now, browser.back_goes_to()), (3, false, "Settings"));
         browser.press(Key::Back, &library);
-        assert_eq!((browser.tab, browser.back_goes_to()), (SETTINGS, "Playlists"));
+        assert_eq!((browser.tab, browser.back_goes_to()), (SETTINGS, "Home"));
         browser.press(Key::Back, &library);
-        assert_eq!(browser.tab, 0);
+        assert_eq!((browser.tab, browser.back_goes_to()), (HOME, "Playlists"));
+    }
+
+    #[test]
+    fn home_is_what_was_played_lately_then_shelves_of_the_library_walked_as_one_line() {
+        let recent: Vec<Entry> = entries("album", 9).into_iter().chain(entries("playlist", 2)).collect();
+        let library = Library::with(&[(Source::Recent, recent), (Source::Playlists, entries("playlist", 9)), (Source::Shows, entries("show", 2)), (Source::Albums, entries("album", 7)), (Source::Tracks("spotify:album:8".into()), entries("track", 3))]);
+        let shelves = home(&library);
+        let shape: Vec<(&str, usize)> = shelves.iter().map(|shelf| (shelf.title, shelf.cards.len())).collect();
+        assert_eq!(shape, [("", 8), ("Recently played", 3), ("Your playlists", 6), ("Your shows", 2), ("Your albums", 6)]);
+        assert_eq!((shelf_of(&shelves, 0), shelf_of(&shelves, 7), shelf_of(&shelves, 8), shelf_of(&shelves, 11), shelf_of(&shelves, 99)), ((0, 0), (0, 7), (1, 0), (2, 0), (4, 5)));
+        let mut browser = Browser::default();
+        assert_eq!((browser.tab, browser.cards(&library).len()), (HOME, 25));
+        for _ in 0..9 {
+            browser.press(Key::Next, &library);
+        }
+        assert_eq!((browser.on_now, browser.at()), (false, 8));
+        // A card of Home opens as what it is, whichever shelf it stands on.
+        browser.press(Key::Take, &library);
+        assert_eq!(browser.detail.as_ref().map(|detail| (detail.kind, detail.head.uri.as_str(), detail.button)), Some((Kind::Album, "spotify:album:8", Some(0))));
+        assert_eq!(browser.press(Key::Take, &library), Asked::Play { uri: "spotify:album:8".into(), context: None, title: "album 8".into() });
+        browser.press(Key::Back, &library);
+        for _ in 0..40 {
+            browser.press(Key::Next, &library);
+        }
+        assert_eq!(browser.at(), 24);
+        // With nothing known of what was played, the playlists stand in at the top and are not said twice.
+        let library = Library::with(&[(Source::Playlists, entries("playlist", 10)), (Source::Albums, entries("album", 1))]);
+        let shape: Vec<(&str, usize)> = home(&library).iter().map(|shelf| (shelf.title, shelf.cards.len())).collect();
+        assert_eq!(shape, [("", 8), ("Your playlists", 2), ("Your albums", 1)]);
+        assert_eq!((kind_of("spotify:user:ada:collection"), kind_of("demo:show:1"), kind_of("spotify:playlist:1")), (Kind::Liked, Kind::Show, Kind::Playlist));
     }
 
     #[test]
     fn the_settings_are_rows_the_triggers_walk_and_the_button_takes() {
         let library = Library::with(&[(Source::Playlists, entries("playlist", 2))]);
         let mut browser = Browser { settings: 3, ..Browser::default() };
-        for _ in 0..3 {
+        for _ in 0..4 {
             browser.press(Key::Back, &library);
         }
         // Come to from what is playing: the listener is on the first row at once, as on a kind with covers.
@@ -282,7 +376,7 @@ mod tests {
     fn a_playlist_opens_on_play_and_a_song_is_started_inside_it() {
         let songs = Source::Tracks("spotify:playlist:3".into());
         let library = Library::with(&[(Source::Playlists, entries("playlist", 5)), (songs, entries("track", 30))]);
-        let mut browser = Browser::default();
+        let mut browser = Browser::on(PLAYLISTS, 0);
         for _ in 0..4 {
             browser.press(Key::Next, &library);
         }
@@ -309,7 +403,7 @@ mod tests {
     #[test]
     fn a_show_opens_on_its_episodes_with_its_buttons_before_them() {
         let library = Library::with(&[(Source::Shows, entries("show", 1)), (Source::Episodes("spotify:show:0".into()), entries("episode", 3))]);
-        let mut browser = Browser { tab: 1, on_now: false, ..Browser::default() };
+        let mut browser = Browser { tab: 2, on_now: false, ..Browser::default() };
         browser.press(Key::Take, &library);
         assert_eq!(browser.press(Key::Take, &library), Asked::Play { uri: "spotify:episode:0".into(), context: Some("spotify:show:0".into()), title: "episode 0".into() });
         browser.press(Key::Previous, &library);

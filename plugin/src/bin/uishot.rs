@@ -112,6 +112,23 @@ fn main() {
         STOP.store(true, Ordering::SeqCst);
         return;
     }
+    // Home, as the menu opens on it: at its top, on a tile, down its shelves, and one of its cards opened.
+    let sprites = settle(&mut screen, &|screen| screen.panel(&browser, &library, &playing, &pad, &connected, Look::of(&prefs)));
+    save("0a-home", &screen, &sprites);
+    for (presses, name) in [(3, "0b-home-on-a-tile"), (8, "0c-home-on-a-shelf"), (7, "0d-home-further"), (12, "0e-home-its-foot")] {
+        for _ in 0..presses {
+            browser.press(Key::Next, &library);
+        }
+        let sprites = settle(&mut screen, &|screen| screen.panel(&browser, &library, &playing, &pad, &connected, Look::of(&prefs)));
+        save(name, &screen, &sprites);
+    }
+    browser = Browser::on(spotify_radio::browse::HOME, connected.len());
+    browser.press(Key::Next, &library);
+    browser.press(Key::Take, &library);
+    let sprites = settle(&mut screen, &|screen| screen.panel(&browser, &library, &playing, &pad, &connected, Look::of(&prefs)));
+    save("0f-home-one-opened", &screen, &sprites);
+    browser = Browser::on(spotify_radio::browse::PLAYLISTS, connected.len());
+    browser.rest(&library);
     let sprites = settle(&mut screen, &|screen| screen.panel(&browser, &library, &playing, &pad, &connected, Look::of(&prefs)));
     save("1-opened", &screen, &sprites);
     for _ in 0..4 {

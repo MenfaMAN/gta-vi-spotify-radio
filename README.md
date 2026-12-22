@@ -30,7 +30,8 @@ game closed. Then tell me what to do in the game to connect my Spotify account.
 Or do it yourself: [Download](#download) is a zip to unpack, [Install](#install) builds it from the
 source in three commands.
 
-> The pictures are the plugin's demo mode (`demo = yes`): a library of well-known songs, albums and
+> The pictures were taken before Home was added (it now leads the kinds along the top). They are the
+> plugin's demo mode (`demo = yes`): a library of well-known songs, albums and
 > shows that is nobody's account, with nothing playing. Their covers are loaded from a public music
 > catalogue when the demo is looked at and belong to their owners; none are kept in this project. The
 > show with the subtitles, *Ideas at Idle*, is made up for the demo. With your account you see your own
@@ -41,6 +42,10 @@ source in three commands.
 - **A Spotify station on the radio wheel.** Whatever your account plays, played by Spotify's own
   headless player and fed through the game's radio engine, with the car's acoustics and the game's radio
   volume. Your speakers stay silent for it; only the game plays it.
+- **A Home page like Spotify's own.** The menu opens on it: the albums and playlists you played last as
+  tiles, then shelves of your playlists, shows and albums, on a tint of the first cover's colour.
+  (Spotify gives apps no suggestions and none of its "made for you" mixes, so Home has none; a mix
+  you played lately still shows among the tiles, by the name its public page gives.)
 - **Your library in the radio menu.** Playlists, Liked Songs, saved podcasts and albums as a grid of
   covers; open one for its songs or episodes, with Play and Shuffle. A now-playing card with cover,
   progress and time sits next to it. It appears by itself when the menu is on the station and goes away
@@ -80,7 +85,7 @@ All of this is while the radio menu is held open on the station (D-pad Left).
 | --- | --- | --- |
 | `LT` `RT` | `,` `.` | Move the highlight (hold a trigger to keep moving) |
 | `X` | `P` | Open or play what is highlighted; on the now-playing card: pause |
-| `Y` | `Home` | Back; on the grid: next kind (Playlists, Podcasts, Albums, Settings) |
+| `Y` | `Home` | Back; on the grid: next kind (Home, Playlists, Podcasts, Albums, Settings) |
 | hold `X` + `LT` `RT` | `PageUp` `PageDown` | Previous / next track |
 | hold `Y` + `LT` `RT` | `[` `]` | Volume |
 
@@ -162,8 +167,8 @@ Then, once:
      Spotify app's device list; that pairs the car with your account.
    - **Spotify library.** The first press opens Spotify's developer page: make an app there with the
      redirect address `http://127.0.0.1:5588/login` and copy its Client ID. Press again and the login
-     opens in your browser; agree there. It asks to read your playlists, saved shows and albums, and to
-     see and start playback on your devices. No client secret is used, and the login is stored in one
+     opens in your browser; agree there. It asks to read your playlists, saved shows and albums and
+     what you played recently (for Home), and to see and start playback on your devices. No client secret is used, and the login is stored in one
      file on your PC.
 
    The same by hand, if you prefer: `soloist\bin\soloist.exe setup-api-key --data-dir soloist\data`

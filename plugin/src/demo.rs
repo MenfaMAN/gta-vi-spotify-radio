@@ -122,7 +122,9 @@ pub fn lists() -> Vec<(Source, Vec<Entry>)> {
             card.thumb = card.image.clone();
         }
     }
-    lists.extend([(Source::Playlists, playlists), (Source::Albums, albums), (Source::Shows, shows)]);
+    // What the demo's listener played lately: records and playlists by turns.
+    let recent: Vec<Entry> = albums.iter().zip(playlists.iter().skip(2)).flat_map(|(album, playlist)| [album.clone(), playlist.clone()]).take(11).collect();
+    lists.extend([(Source::Recent, recent), (Source::Playlists, playlists), (Source::Albums, albums), (Source::Shows, shows)]);
     lists
 }
 
@@ -235,7 +237,10 @@ mod tests {
         }
         // A screenful of each kind, and nothing twice.
         assert!(rows(&Source::Playlists).len() >= 8 && rows(&Source::Albums).len() >= 6 && rows(&Source::Shows).len() >= 6);
-        let mut uris: Vec<String> = lists().iter().flat_map(|(_, rows)| rows.iter().map(|row| row.uri.clone())).collect();
+        // What was played lately is of the library, and says it again; nothing else is there twice.
+        let recent = rows(&Source::Recent);
+        assert!(recent.len() == 11 && recent.iter().all(|card| rows(&Source::Playlists).contains(card) || rows(&Source::Albums).contains(card)));
+        let mut uris: Vec<String> = lists().iter().filter(|(source, _)| *source != Source::Recent).flat_map(|(_, rows)| rows.iter().map(|row| row.uri.clone())).collect();
         let all = uris.len();
         uris.sort();
         uris.dedup();

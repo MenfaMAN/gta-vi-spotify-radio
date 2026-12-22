@@ -15,10 +15,17 @@ const ACCOUNTS: &str = "https://accounts.spotify.com";
 const API: &str = "https://api.spotify.com/v1";
 pub const REDIRECT: &str = "http://127.0.0.1:5588/login";
 const LISTEN: &str = "127.0.0.1:5588";
-/// Reading playlists, the saved library and how far episodes were heard; and, to start one song of a
-/// playlist with the rest of it to follow, seeing the devices and starting playback on ours.
-pub const SCOPES: &str = "playlist-read-private playlist-read-collaborative user-library-read user-read-playback-position user-read-playback-state user-modify-playback-state";
+/// Reading playlists, the saved library and how far episodes were heard; to start one song of a
+/// playlist with the rest of it to follow, seeing the devices and starting playback on ours; and, for
+/// Home, what was played lately.
+pub const SCOPES: &str = "playlist-read-private playlist-read-collaborative user-library-read user-read-playback-position user-read-playback-state user-modify-playback-state user-read-recently-played";
 const MAY_PLAY: &str = "user-modify-playback-state";
+const MAY_RECENT: &str = "user-read-recently-played";
+/// The public page of anything on Spotify says its name and picture here, without a login.
+const EMBED: &str = "https://open.spotify.com/oembed";
+/// What was played lately is shown as this many albums and playlists at most.
+const RECENT_MOST: usize = 14;
+pub const LIKED: &str = "Liked Songs";
 const PAGE: usize = 50;
 const PAGES_MOST: usize = 40;
 const TIMEOUT: Duration = Duration::from_secs(15);
@@ -80,9 +87,65 @@ impl Api {
         (!id.is_empty()).then(|| format!("spotify:user:{id}:collection"))
     }
 
+    fn agreed(&self, scope: &str) -> bool {
+        self.login().scope.split_whitespace().any(|one| one == scope)
+    }
+
     /// The listener agreed to our starting playback: a song can be started inside its playlist.
     pub fn may_play(&self) -> bool {
-        self.login().scope.split_whitespace().any(|scope| scope == MAY_PLAY)
+        self.agreed(MAY_PLAY)
+    }
+
+    /// The listener agreed to our seeing what they played lately.
+    pub fn may_recent(&self) -> bool {
+        self.agreed(MAY_RECENT)
+    }
+
+    /// The login is an older one: something asked for now was not agreed to then.
+    pub fn narrow(&self) -> bool {
+        SCOPES.split_whitespace().any(|scope| !self.agreed(scope))
+    }
+
+    /// The id of the listener's app the login was made with.
+    pub fn client_id(&self) -> String {
+        self.login().client_id.clone()
+    }
+
+    /// The albums and playlists last played from, the latest first, each once. `known` are the listener's
+    /// own playlists, which need not be asked about. A playlist nobody will name (Spotify keeps its own
+    /// mixes from apps) is told by its public page, or else shown as the album of the song played.
+    pub fn recent(&self, known: &[Entry]) -> Result<Vec<Entry>, String> {
+        let got = self.get("/me/player/recently-played?limit=50")?;
+        let plays = got["items"].as_array().cloned().unwrap_or_default();
+        let liked = self.liked_songs();
+        let mut entries: Vec<Entry> = Vec::new();
+        for (uri, album) in last_played(&plays, RECENT_MOST) {
+            let entry = if uri.ends_with(":collection") {
+                liked.clone().map(|uri| Entry { title: LIKED.into(), by: "Playlist".into(), uri, ..Entry::default() })
+            } else if uri.contains(":playlist:") {
+                known.iter().find(|playlist| playlist.uri == uri).cloned().or_else(|| self.playlist(&uri)).or_else(|| self.named_by_its_page(&uri))
+            } else {
+                None
+            };
+            let entry = entry.unwrap_or(album);
+            if !entries.iter().any(|known| known.uri == entry.uri) {
+                entries.push(entry);
+            }
+        }
+        Ok(entries)
+    }
+
+    fn playlist(&self, uri: &str) -> Option<Entry> {
+        let id = uri.rsplit(':').next()?;
+        let got = self.get(&format!("/playlists/{id}?fields=name,uri,images,owner(display_name)")).ok()?;
+        entry(&got, &got["owner"]["display_name"])
+    }
+
+    fn named_by_its_page(&self, uri: &str) -> Option<Entry> {
+        let mut response = self.agent.get(format!("{EMBED}?url={}", percent(uri))).call().ok()?;
+        let got: Value = serde_json::from_str(&response.body_mut().read_to_string().ok()?).ok()?;
+        let image = got["thumbnail_url"].as_str().unwrap_or_default().to_string();
+        Some(Entry { title: got["title"].as_str()?.to_string(), uri: uri.to_string(), thumb: image.clone(), image, ..Entry::default() })
     }
 
     pub fn playlists(&self) -> Result<Vec<Entry>, String> {
@@ -274,6 +337,25 @@ fn entry(item: &Value, by: &Value) -> Option<Entry> {
     Some(Entry { title: item["name"].as_str()?.to_string(), by: by.as_str().unwrap_or_default().to_string(), uri: item["uri"].as_str()?.to_string(), image, thumb, ..Entry::default() })
 }
 
+/// What the plays were played from, the latest first, each once, `most` at most: the URI of the playlist
+/// (or of the liked songs) or else of the song's album, and that album, to show when the playlist cannot
+/// be named.
+fn last_played(plays: &[Value], most: usize) -> Vec<(String, Entry)> {
+    let mut from: Vec<(String, Entry)> = Vec::new();
+    for play in plays {
+        let album = &play["track"]["album"];
+        let Some(album) = entry(album, &Value::String(artists(album))) else {
+            continue;
+        };
+        let context = play["context"]["uri"].as_str().unwrap_or_default();
+        let uri = if context.contains(":playlist:") || context.ends_with(":collection") { context.to_string() } else { album.uri.clone() };
+        if from.len() < most && !from.iter().any(|(known, _)| *known == uri) {
+            from.push((uri, album));
+        }
+    }
+    from
+}
+
 fn track(item: &Value) -> Option<Entry> {
     let by = if item["type"].as_str() == Some("episode") { item["show"]["name"].as_str().unwrap_or_default().to_string() } else { artists(item) };
     let (image, thumb) = images(if item["album"]["images"].is_array() { &item["album"]["images"] } else { &item["images"] });
@@ -354,5 +436,30 @@ mod tests {
         let heard = json!({"name": "E", "uri": "spotify:episode:1", "duration_ms": 1000000, "release_date": "2026-01-02", "resume_point": {"fully_played": false, "resume_position_ms": 250000}});
         assert_eq!(episode(&heard).map(|entry| (entry.by, entry.heard)), Some(("2026-01-02".to_string(), 0.25)));
         assert_eq!(entry(&json!({"name": "No uri"}), &Value::Null), None);
+    }
+
+    #[test]
+    fn what_was_played_lately_is_its_playlists_and_albums_each_once_the_latest_first() {
+        let play = |album: u32, context: Option<(&str, &str)>| {
+            let album = json!({"name": format!("Album {album}"), "uri": format!("spotify:album:{album}"), "artists": [{"name": "A"}], "images": [{"url": "cover", "width": 300}]});
+            json!({"track": {"name": "Song", "uri": "spotify:track:1", "album": album}, "context": context.map(|(kind, uri)| json!({"type": kind, "uri": uri}))})
+        };
+        let plays = [
+            play(1, Some(("playlist", "spotify:playlist:mix"))),
+            play(2, Some(("playlist", "spotify:playlist:mix"))),
+            play(3, Some(("album", "spotify:album:3"))),
+            play(3, Some(("album", "spotify:album:3"))),
+            play(4, None),
+            play(5, Some(("artist", "spotify:artist:9"))),
+            play(6, Some(("collection", "spotify:user:ada:collection"))),
+            json!({"track": null}),
+        ];
+        let from = last_played(&plays, 10);
+        let uris: Vec<&str> = from.iter().map(|(uri, _)| uri.as_str()).collect();
+        assert_eq!(uris, ["spotify:playlist:mix", "spotify:album:3", "spotify:album:4", "spotify:album:5", "spotify:user:ada:collection"]);
+        // A playlist comes with the album of its latest song, to be shown when nobody names the playlist.
+        assert_eq!(from[0].1, Entry { title: "Album 1".into(), by: "A".into(), uri: "spotify:album:1".into(), image: "cover".into(), thumb: "cover".into(), ..Entry::default() });
+        assert_eq!(last_played(&plays, 2).len(), 2);
+        assert!(SCOPES.split_whitespace().any(|scope| scope == MAY_RECENT) && SCOPES.split_whitespace().any(|scope| scope == MAY_PLAY));
     }
 }

@@ -72,6 +72,7 @@ impl Connect {
         let work = self.work.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).login.clone();
         match (work, self.library.user()) {
             (Some(Login::Waiting), _) => Login::Waiting,
+            (_, Some(user)) if self.library.narrow() => Login::Older(user),
             (_, Some(user)) => Login::Connected(user),
             (Some(failed), None) => failed,
             (None, None) if self.client.is_some() => Login::HasClient,
@@ -165,7 +166,8 @@ impl Connect {
     }
 
     fn log_in(&mut self) -> String {
-        let Some(client) = self.client.clone() else {
+        // A login made outside the game left no note of the app's id here: the login itself has it.
+        let Some(client) = self.client.clone().or_else(|| self.library.client_id()) else {
             return "Copy your app's Client ID first".to_string();
         };
         let mut work = self.work.lock().unwrap_or_else(|poisoned| poisoned.into_inner());

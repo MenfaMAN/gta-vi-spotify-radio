@@ -86,6 +86,7 @@ impl Car {
         for source in [Source::Playlists, Source::Shows, Source::Albums] {
             library.get(&source);
         }
+        library.recent();
         let browser = Browser::on(0, ACCOUNT_ROWS + prefs::ROWS);
         SPOTIFY_GAIN.store(prefs.gain().to_bits(), Ordering::SeqCst);
         Car { hash, soloist, library, browser, screen, pictures: [None; 2], shown: false, repeat: None, subtitles: prefs.subtitles, can_say, tuned: false, updated_at: None, named: None, chord: Chord::default(), seen: None, said_until: None, cues: Default::default(), line: None, handle: 0, demo: demo.then(|| (crate::demo::first(), Instant::now())), connect, landed: false, stood_in: false, toast: None, prefs, prefs_file }

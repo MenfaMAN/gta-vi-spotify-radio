@@ -41,7 +41,17 @@ fn list(file: &Path, show: Option<&str>) -> Result<(), String> {
             println!("   {}  -  {}  [{}]", entry.title, entry.by, entry.uri);
         }
     };
-    print("playlists", &api.playlists()?);
+    let playlists = api.playlists()?;
+    print("playlists", &playlists);
+    if api.may_recent() {
+        let recent = api.recent(&playlists)?;
+        println!("played lately: {}", recent.len());
+        for entry in &recent {
+            println!("   {}  -  {}  [{}]  picture: {}", entry.title, entry.by, entry.uri, !entry.image.is_empty());
+        }
+    } else {
+        println!("played lately: not agreed to at this login (spauth login again)");
+    }
     let shows = api.shows()?;
     print("podcasts", &shows);
     print("albums", &api.albums()?);

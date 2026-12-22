@@ -1,17 +1,20 @@
 //! What the Spotify station looks like: a panel under the radio menu, in the room the menu leaves empty,
-//! with what is playing on its left and the library on its right (covers in a grid, the songs of a
-//! playlist). It is painted here into a picture and laid out as sprites; the game draws those itself.
+//! with what is playing on its left and the library on its right (Home as Spotify's own is laid out: tiles
+//! of what was played lately, then shelves; covers in a grid; the songs of a playlist). It is painted here
+//! into a picture and laid out as sprites; the game draws those itself.
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use image::RgbaImage;
 
-use crate::browse::{Browser, COLUMNS, Detail, GRID_ROWS, Kind, LIST_ROWS, SETTINGS, TABS};
+use crate::browse::{Browser, COLUMNS, Detail, GRID_ROWS, HOME, Kind, LIST_ROWS, SETTINGS, SHELF, Shelf, TABS, TILE_COLUMNS, home, kind_of, shelf_of};
 use crate::covers::Covers;
 use crate::cues;
 use crate::library::{Library, Listing};
 use crate::paint::{Canvas, Color, Face, Fonts, WHITE, clock};
+#[cfg(test)]
+use crate::browse::TILE_ROWS;
 use crate::prefs::{ACCENTS, Prefs};
 use crate::setup;
 use crate::soloist::Now;
@@ -58,6 +61,25 @@ const LIST_TOP: i32 = 152;
 const ROW: i32 = 68;
 const THUMB: u32 = 48;
 const HINTS_TOP: i32 = 672;
+/// Home. A tile of what was played lately: its cover at its left, as tall as it is.
+const TILE: [i32; 2] = [280, 64];
+const TILE_GAP: [i32; 2] = [12, 10];
+const TILE_GROUND: Color = [255, 255, 255, 26];
+/// The room under the tiles; a shelf's title, a cover of it with its two lines, the room under a shelf.
+const TILES_UNDER: i32 = 22;
+const SHELF_HEAD: i32 = 44;
+const SHELF_CARD: [i32; 2] = [184, 236];
+const SHELF_COVER: u32 = 168;
+const SHELF_PAD: i32 = 8;
+const SHELF_UNDER: i32 = 12;
+/// Home ends here; what goes on below thins out over the last of it.
+const VIEW_BOTTOM: i32 = HINTS_TOP - 6;
+const FADE: i32 = 56;
+/// The tint behind the head of a page, of its first cover's colour.
+const WASH: [i32; 4] = [376, 8, 1176, 250];
+const WASH_ALPHA: u8 = 150;
+const WASH_PLAIN: [u8; 3] = [83, 83, 83];
+const WASH_LIKED: [u8; 3] = [80, 56, 160];
 /// Letters of what was just done that the foot of the panel has room for.
 const SAID_LETTERS: usize = 96;
 /// The rows of the settings, under the tabs.
@@ -75,6 +97,9 @@ const RING_AT: [f32; 2] = [112.0, 0.0];
 const DIGITS_AT: [f32; 2] = [0.0, 64.0];
 const DIGIT: [f32; 2] = [11.0, 26.0];
 const DIGIT_LETTERS: &str = "0123456789:";
+/// The round play button that shows on what the listener is on, tinted with their colour.
+const DISC_AT: [f32; 2] = [176.0, 8.0];
+const DISC: f32 = 48.0;
 
 /// Covers arrive one by one: the panel is painted again for them this often at most.
 const COVERS_EVERY: Duration = Duration::from_millis(250);
@@ -195,12 +220,18 @@ impl Screen {
     pub fn panel(&mut self, browser: &Browser, library: &Library, now: &Now, hints: &Hints, lines: &[Line], look: Look) -> Vec<Sprite> {
         let accent = look.accent;
         let settings = browser.tab == SETTINGS && browser.detail.is_none();
+        let at_home = browser.tab == HOME && browser.detail.is_none();
         let fresh = self.covers_due();
-        let cards = browser.cards(library);
+        let shelves = if at_home { home(library) } else { Vec::new() };
+        let cards: Vec<Entry> = if at_home { shelves.iter().flat_map(|shelf| shelf.cards.iter().cloned()).collect() } else { browser.cards(library) };
+        // On Home: the part the listener is in, which one of it they are on, and how far that scrolls the page.
+        let (on_shelf, on_slot) = shelf_of(&shelves, browser.at().min(cards.len().saturating_sub(1)));
+        let scroll = scrolled(&shelves, on_shelf);
         let listing = browser.detail.as_ref().map(|detail| library.get(&detail.source));
         let view = match (&browser.detail, &listing) {
             (Some(detail), Some(listing)) => format!("{:?} {} {} {}", detail.source, detail.first, listing.rows.len(), listing.done),
             _ if settings => format!("{lines:?}"),
+            _ if at_home => format!("home {scroll} {}", library.lacks_recent()),
             _ => format!("{} {} {}", browser.tab, browser.first_row(), cards.len()),
         };
         let painted_for = format!("{view} {} {} {} {} {} {} {} {hints:?} {accent:?}", settings && !browser.on_now, library.version(), now.uri, now.paused, now.shuffle, now.cover, now.episode);
@@ -210,11 +241,19 @@ impl Screen {
             canvas.clear();
             paint_now(canvas, &self.fonts, &self.covers, now, accent);
             match (&browser.detail, &listing) {
-                (Some(detail), Some(listing)) => paint_detail(canvas, &self.fonts, &self.covers, detail, listing, now, accent),
+                (Some(detail), Some(listing)) => {
+                    paint_wash(canvas, &self.covers, &detail.head, HEAD_COVER);
+                    paint_detail(canvas, &self.fonts, &self.covers, detail, listing, now, accent);
+                }
                 _ => {
+                    if let Some(first) = cards.first().filter(|_| at_home) {
+                        paint_wash(canvas, &self.covers, &small(first), TILE[1] as u32);
+                    }
                     paint_tabs(canvas, &self.fonts, browser.tab, accent);
                     if settings {
                         paint_settings(canvas, &self.fonts, lines, accent);
+                    } else if at_home {
+                        paint_home(canvas, &self.fonts, &self.covers, &shelves, scroll, library);
                     } else {
                         paint_grid(canvas, &self.fonts, &self.covers, browser, &cards, library);
                     }
@@ -237,7 +276,18 @@ impl Screen {
                     None => {}
                 },
                 None if settings && !lines.is_empty() => sprites.extend(nine(ROUND_AT, on_screen(setting_rect(browser.setting.min(lines.len() - 1))), FOCUS)),
-                None if !cards.is_empty() => sprites.extend(nine(ROUND_AT, on_screen(card_rect(browser.at().min(cards.len() - 1) - browser.first_row() * COLUMNS)), FOCUS)),
+                None if at_home && !cards.is_empty() => {
+                    let [x, y, w, h] = home_rect(&shelves, on_shelf, on_slot, scroll);
+                    sprites.extend(nine(ROUND_AT, on_screen([x, y, w, h]), FOCUS));
+                    // At a tile's right end; at the foot of a cover.
+                    let (pad, cover) = (SHELF_PAD as f32, SHELF_COVER as f32);
+                    over.push(disc(on_screen(if shelves[on_shelf].title.is_empty() { [x + w - 52.0, y + (h - 40.0) / 2.0, 40.0, 40.0] } else { [x + pad + cover - 52.0, y + pad + cover - 52.0, 44.0, 44.0] }), accent));
+                }
+                None if !cards.is_empty() => {
+                    let [x, y, w, h] = card_rect(browser.at().min(cards.len() - 1) - browser.first_row() * COLUMNS);
+                    sprites.extend(nine(ROUND_AT, on_screen([x, y, w, h]), FOCUS));
+                    over.push(disc(on_screen([x + (CARD_PAD + COVER as i32) as f32 - 56.0, y + (CARD_PAD + COVER as i32) as f32 - 56.0, DISC, DISC]), accent));
+                }
                 None => {}
             }
         }
@@ -283,6 +333,11 @@ fn whole(layer: usize, area: [f32; 4]) -> Sprite {
     Sprite { layer, area, color: WHITE, part: [0.0, 0.0, 1.0, 1.0] }
 }
 
+/// The round play button, in the listener's colour.
+fn disc(area: [f32; 4], accent: Color) -> Sprite {
+    Sprite { layer: PIECES, area, color: accent, part: part(PIECES_SIZE, [DISC_AT[0], DISC_AT[1], DISC, DISC]) }
+}
+
 /// A plain rectangle of one colour.
 fn block(area: [f32; 4], color: Color) -> Sprite {
     Sprite { layer: PIECES, area, color, part: part(PIECES_SIZE, BLOCK) }
@@ -317,6 +372,9 @@ fn paint_pieces(canvas: &mut Canvas, fonts: &Fonts) {
     canvas.fill([0, 0, 32, 32], WHITE);
     canvas.round([ROUND_AT[0] as i32, ROUND_AT[1] as i32, SLICE as i32, SLICE as i32], CORNER, WHITE);
     canvas.ring([RING_AT[0] as i32, RING_AT[1] as i32, SLICE as i32, SLICE as i32], CORNER, 3.0, WHITE);
+    // White, to take the listener's colour as its tint; the sign stays black under any tint.
+    canvas.circle(DISC_AT[0] + DISC / 2.0, DISC_AT[1] + DISC / 2.0, DISC / 2.0 - 0.5, WHITE);
+    canvas.play_sign(DISC_AT[0] + DISC / 2.0 - 8.4, DISC_AT[1] + DISC / 2.0 - 10.0, 20.0, BLACK);
     for (at, letter) in DIGIT_LETTERS.chars().enumerate() {
         let text = letter.to_string();
         let middle = DIGITS_AT[0] + (at as f32 + 0.5) * DIGIT[0];
@@ -328,6 +386,45 @@ fn paint_pieces(canvas: &mut Canvas, fonts: &Fonts) {
 fn card_rect(slot: usize) -> [f32; 4] {
     let (column, row) = ((slot % COLUMNS) as i32, (slot / COLUMNS) as i32);
     [(LEFT + column * (CARD[0] + CARD_GAP[0])) as f32, (GRID_TOP + row * (CARD[1] + CARD_GAP[1])) as f32, CARD[0] as f32, CARD[1] as f32]
+}
+
+/// How tall a part of Home is, with the room under it.
+fn shelf_height(shelf: &Shelf) -> i32 {
+    if shelf.title.is_empty() {
+        let rows = shelf.cards.len().div_ceil(TILE_COLUMNS) as i32;
+        rows * TILE[1] + (rows - 1).max(0) * TILE_GAP[1] + TILES_UNDER
+    } else {
+        SHELF_HEAD + SHELF_CARD[1] + SHELF_UNDER
+    }
+}
+
+/// Where each part of Home begins, down the page from its top.
+fn shelf_tops(shelves: &[Shelf]) -> Vec<i32> {
+    let mut top = 0;
+    let mut begins = |shelf: &Shelf| {
+        let at = top;
+        top += shelf_height(shelf);
+        at
+    };
+    shelves.iter().map(&mut begins).collect()
+}
+
+/// How far down Home is scrolled with the listener in the part numbered `on`: the part before it leads
+/// the view, so that where they came from stays in sight.
+fn scrolled(shelves: &[Shelf], on: usize) -> i32 {
+    shelf_tops(shelves).get(on.saturating_sub(1)).copied().unwrap_or(0)
+}
+
+/// Where the card numbered `slot` of the part numbered `shelf` of Home is in the panel.
+fn home_rect(shelves: &[Shelf], shelf: usize, slot: usize, scroll: i32) -> [f32; 4] {
+    let top = GRID_TOP + shelf_tops(shelves)[shelf] - scroll;
+    if shelves[shelf].title.is_empty() {
+        let (column, row) = ((slot % TILE_COLUMNS) as i32, (slot / TILE_COLUMNS) as i32);
+        [(LEFT + column * (TILE[0] + TILE_GAP[0])) as f32, (top + row * (TILE[1] + TILE_GAP[1])) as f32, TILE[0] as f32, TILE[1] as f32]
+    } else {
+        let step = (RIGHT - LEFT - SHELF_CARD[0]) as f32 / (SHELF - 1) as f32;
+        [LEFT as f32 + (slot as f32 * step).round(), (top + SHELF_HEAD) as f32, SHELF_CARD[0] as f32, SHELF_CARD[1] as f32]
+    }
 }
 
 /// Where the row numbered `slot` of the settings is in the panel.
@@ -435,12 +532,95 @@ fn paint_settings(canvas: &mut Canvas, fonts: &Fonts, lines: &[Line], accent: Co
     }
 }
 
+/// The colour a cover is of on the whole, made lively enough to tint a page with and never glaring.
+fn tone(image: &RgbaImage) -> [u8; 3] {
+    let mut sum = [0u64; 3];
+    for pixel in image.pixels() {
+        for (channel, sum) in sum.iter_mut().enumerate() {
+            *sum += u64::from(pixel.0[channel]);
+        }
+    }
+    let count = (u64::from(image.width()) * u64::from(image.height())).max(1);
+    let mean = sum.map(|sum| (sum / count) as f32);
+    let grey = (mean[0] + mean[1] + mean[2]) / 3.0;
+    let lively = mean.map(|channel| (grey + (channel - grey) * 1.5).max(0.0));
+    let most = lively.iter().fold(1.0f32, |most, channel| most.max(*channel));
+    let scale = (150.0 / most).clamp(0.5, 2.5);
+    lively.map(|channel| (channel * scale).min(255.0) as u8)
+}
+
+/// The tint behind the head of a page: the colour of `of`'s cover, in the `size` the page shows it at
+/// (so that nothing more is fetched for it), plain grey until that has come.
+fn paint_wash(canvas: &mut Canvas, covers: &Covers, of: &Entry, size: u32) {
+    let colour = if kind_of(&of.uri) == Kind::Liked { WASH_LIKED } else { covers.get(&of.image, size).map_or(WASH_PLAIN, |image| tone(&image)) };
+    canvas.wash(WASH, 12.0, colour, WASH_ALPHA);
+}
+
+/// The line under a card's name: what it is, and who it is by.
+fn card_under(card: &Entry) -> String {
+    match kind_of(&card.uri) {
+        Kind::Liked => "Playlist".to_string(),
+        Kind::Playlist if card.by.is_empty() => "Playlist".to_string(),
+        Kind::Playlist => format!("Playlist \u{2022} {}", card.by),
+        Kind::Show => card.by.clone(),
+        Kind::Album => format!("Album \u{2022} {}", card.by),
+    }
+}
+
+/// Said in the middle of a page that has nothing to show.
+fn paint_nothing(canvas: &mut Canvas, fonts: &Fonts, library: &Library) {
+    let words = if !library.connected() { "Not connected yet: Settings leads you through it" } else if library.version() < 3 { "Loading..." } else { "Nothing saved here yet" };
+    canvas.text_mid(fonts, Face::Regular, 24.0, (LEFT + RIGHT) as f32 / 2.0, 360.0, GREY, words);
+}
+
+/// Home, as Spotify's own is laid out: tiles of what was played lately, then shelves of covers under their
+/// titles. `scroll` is how far down the page the view begins; a part that goes on below it thins out.
+fn paint_home(canvas: &mut Canvas, fonts: &Fonts, covers: &Covers, shelves: &[Shelf], scroll: i32, library: &Library) {
+    if library.lacks_recent() {
+        let words = "Log in once more in Settings to see what you played lately";
+        canvas.text(fonts, Face::Regular, 16.0, RIGHT as f32 - fonts.width(Face::Regular, 16.0, words), (TAB_TOP + 26) as f32, GREY, words);
+    }
+    if shelves.is_empty() {
+        return paint_nothing(canvas, fonts, library);
+    }
+    let tops = shelf_tops(shelves);
+    let across = [LEFT - 12, RIGHT - LEFT + 24];
+    for (number, shelf) in shelves.iter().enumerate() {
+        let top = GRID_TOP + tops[number] - scroll;
+        if top < GRID_TOP {
+            continue;
+        }
+        if top >= VIEW_BOTTOM {
+            break;
+        }
+        if !shelf.title.is_empty() {
+            canvas.text(fonts, Face::Bold, 24.0, LEFT as f32, (top + 30) as f32, WHITE, shelf.title);
+        }
+        for (slot, card) in shelf.cards.iter().enumerate() {
+            let [x, y, w, h] = rect(home_rect(shelves, number, slot, scroll));
+            if shelf.title.is_empty() {
+                canvas.round([x, y, w, h], 6.0, TILE_GROUND);
+                cover(canvas, covers, &small(card), x, y, h as u32, 6.0);
+                canvas.text_in(fonts, Face::Bold, 17.0, (x + h + 14) as f32, (y + 38) as f32, (w - h - 26) as f32, WHITE, &cues::clean(&card.title));
+            } else {
+                let (left, under) = (x + SHELF_PAD, y + SHELF_PAD + SHELF_COVER as i32);
+                cover(canvas, covers, card, left, y + SHELF_PAD, SHELF_COVER, 6.0);
+                canvas.text_in(fonts, Face::Bold, 16.0, left as f32, (under + 25) as f32, SHELF_COVER as f32, WHITE, &cues::clean(&card.title));
+                canvas.text_in(fonts, Face::Regular, 14.0, left as f32, (under + 45) as f32, SHELF_COVER as f32, GREY, &cues::clean(&card_under(card)));
+            }
+        }
+        let foot = top + shelf_height(shelf);
+        if foot > VIEW_BOTTOM {
+            let from = top.max(VIEW_BOTTOM - FADE);
+            canvas.fade([across[0], from, across[1], VIEW_BOTTOM - from]);
+        }
+    }
+    canvas.erase([across[0], VIEW_BOTTOM, across[1], PANEL[1] as i32 - VIEW_BOTTOM]);
+}
+
 fn paint_grid(canvas: &mut Canvas, fonts: &Fonts, covers: &Covers, browser: &Browser, cards: &[Entry], library: &Library) {
-    let middle = (LEFT + RIGHT) as f32 / 2.0;
     if cards.is_empty() {
-        let words = if !library.connected() { "Not connected yet: Settings leads you through it" } else if library.version() < 3 { "Loading..." } else { "Nothing saved here yet" };
-        canvas.text_mid(fonts, Face::Regular, 24.0, middle, 360.0, GREY, words);
-        return;
+        return paint_nothing(canvas, fonts, library);
     }
     if cards.len() > GRID_ROWS * COLUMNS {
         let words = format!("{} - {} of {}", browser.first_row() * COLUMNS + 1, ((browser.first_row() + GRID_ROWS) * COLUMNS).min(cards.len()), cards.len());
@@ -452,13 +632,7 @@ fn paint_grid(canvas: &mut Canvas, fonts: &Fonts, covers: &Covers, browser: &Bro
         cover(canvas, covers, card, x + CARD_PAD, y + CARD_PAD, COVER, 8.0);
         let room = COVER as f32;
         canvas.text_in(fonts, Face::Bold, 18.0, (x + CARD_PAD) as f32, (y + CARD_PAD + COVER as i32 + 27) as f32, room, WHITE, &cues::clean(&card.title));
-        let under = match browser.tab {
-            0 if card.by.is_empty() || card.uri.ends_with(":collection") => "Playlist".to_string(),
-            0 => format!("Playlist \u{2022} {}", card.by),
-            1 => card.by.clone(),
-            _ => format!("Album \u{2022} {}", card.by),
-        };
-        canvas.text_in(fonts, Face::Regular, 15.0, (x + CARD_PAD) as f32, (y + CARD_PAD + COVER as i32 + 49) as f32, room, GREY, &cues::clean(&under));
+        canvas.text_in(fonts, Face::Regular, 15.0, (x + CARD_PAD) as f32, (y + CARD_PAD + COVER as i32 + 49) as f32, room, GREY, &cues::clean(&card_under(card)));
     }
 }
 
@@ -610,9 +784,13 @@ fn cover(canvas: &mut Canvas, covers: &Covers, entry: &Entry, x: i32, y: i32, si
     }
 }
 
+/// `entry` with its small picture for its cover, for where it is shown small.
+fn small(entry: &Entry) -> Entry {
+    Entry { image: if entry.thumb.is_empty() { entry.image.clone() } else { entry.thumb.clone() }, uri: entry.uri.clone(), ..Entry::default() }
+}
+
 fn thumb(canvas: &mut Canvas, covers: &Covers, entry: &Entry, x: i32, y: i32) {
-    let small = Entry { image: if entry.thumb.is_empty() { entry.image.clone() } else { entry.thumb.clone() }, ..Entry::default() };
-    cover(canvas, covers, &small, x, y, THUMB, 4.0);
+    cover(canvas, covers, &Entry { uri: String::new(), ..small(entry) }, x, y, THUMB, 4.0);
 }
 
 /// The liked songs' cover: violet running to pale green, with a white heart.
@@ -712,5 +890,28 @@ mod tests {
         assert!(PANEL_AT[0] + PANEL[0] as f32 <= WIDTH && PANEL_AT[1] + PANEL[1] as f32 <= HEIGHT);
         assert_eq!(date("2026-01-02"), "Jan 2, 2026");
         assert_eq!(date("2026"), "2026");
+    }
+
+    #[test]
+    fn home_fits_its_tiles_and_shelves_and_scrolls_a_part_at_a_time() {
+        let cards = |count: usize| vec![Entry::default(); count];
+        let shelves = [Shelf { title: "", cards: cards(TILE_COLUMNS * TILE_ROWS) }, Shelf { title: "One", cards: cards(SHELF) }, Shelf { title: "Two", cards: cards(SHELF) }, Shelf { title: "Three", cards: cards(2) }];
+        // At the top: the tiles and the first shelf whole, the second beginning under them.
+        let last_tile = home_rect(&shelves, 0, TILE_COLUMNS * TILE_ROWS - 1, 0);
+        assert_eq!((last_tile[0] + last_tile[2], home_rect(&shelves, 0, 0, 0)[1]), (RIGHT as f32, GRID_TOP as f32));
+        let last_cover = home_rect(&shelves, 1, SHELF - 1, 0);
+        assert_eq!(last_cover[0] + last_cover[2], RIGHT as f32);
+        assert!(last_cover[1] + last_cover[3] <= (VIEW_BOTTOM - FADE) as f32 && home_rect(&shelves, 2, 0, 0)[1] < VIEW_BOTTOM as f32);
+        assert_eq!((scrolled(&shelves, 0), scrolled(&shelves, 1)), (0, 0));
+        // Further down, the shelf before the listener's leads and theirs is whole under it.
+        for on in 2..shelves.len() {
+            let scroll = scrolled(&shelves, on);
+            let (before, theirs) = (home_rect(&shelves, on - 1, 0, scroll), home_rect(&shelves, on, 0, scroll));
+            assert_eq!(before[1], (GRID_TOP + SHELF_HEAD) as f32);
+            assert!(theirs[1] + theirs[3] <= VIEW_BOTTOM as f32);
+        }
+        assert!(WASH[0] >= NOW[0] + NOW[2] && WASH[0] + WASH[2] <= PANEL[0] as i32 && (DISC_AT[0] + DISC) as u32 <= PARTS[0] && DISC_AT[0] >= RING_AT[0] + SLICE && DISC_AT[1] + DISC <= DIGITS_AT[1]);
+        let [red, green, blue] = tone(&RgbaImage::from_pixel(4, 4, image::Rgba([200, 40, 40, 255])));
+        assert!((148..=150).contains(&red) && green == blue && green < 12);
     }
 }

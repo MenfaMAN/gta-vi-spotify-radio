@@ -11,6 +11,8 @@ use crate::webapi::{Api, Entry};
 
 /// A list older than this is fetched again when it is asked for (what was there shows meanwhile).
 const FRESH_FOR: Duration = Duration::from_secs(600);
+/// What was played lately changes with every song.
+const RECENT_FRESH_FOR: Duration = Duration::from_secs(60);
 const IDLE: Duration = Duration::from_millis(50);
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -18,6 +20,8 @@ pub enum Source {
     Playlists,
     Shows,
     Albums,
+    /// The albums and playlists last played from, for Home.
+    Recent,
     /// The episodes of the show with this URI.
     Episodes(String),
     /// The songs of the playlist or album with this URI, or the liked songs.
@@ -91,6 +95,27 @@ impl Library {
         self.version.load(Ordering::Relaxed)
     }
 
+    /// What was played lately, as far as it is known: asked of Spotify only when the listener agreed to
+    /// that at their login.
+    pub fn recent(&self) -> Arc<Listing> {
+        if self.api().is_some_and(|api| api.may_recent()) { self.get(&Source::Recent) } else { self.lists().get(&Source::Recent).cloned().unwrap_or_default() }
+    }
+
+    /// There is a login, and the listener did not agree in it to our seeing what they played lately.
+    pub fn lacks_recent(&self) -> bool {
+        self.api().is_some_and(|api| !api.may_recent())
+    }
+
+    /// The login is an older one, made before something that is asked for now: logging in again mends it.
+    pub fn narrow(&self) -> bool {
+        self.api().is_some_and(|api| api.narrow())
+    }
+
+    /// The id of the listener's app, as the login has it.
+    pub fn client_id(&self) -> Option<String> {
+        self.api().map(|api| api.client_id()).filter(|id| !id.is_empty())
+    }
+
     /// The liked songs as something to play and to list.
     pub fn liked_songs(&self) -> Option<String> {
         self.api()?.liked_songs()
@@ -99,7 +124,8 @@ impl Library {
     /// The list as far as it is known, asking for it when it is not there or old.
     pub fn get(&self, source: &Source) -> Arc<Listing> {
         let known = self.lists().get(source).cloned();
-        if known.as_ref().and_then(|listing| listing.fetched_at).is_none_or(|at| at.elapsed() >= FRESH_FOR) {
+        let fresh_for = if *source == Source::Recent { RECENT_FRESH_FOR } else { FRESH_FOR };
+        if known.as_ref().and_then(|listing| listing.fetched_at).is_none_or(|at| at.elapsed() >= fresh_for) {
             let mut jobs = self.jobs();
             if !jobs.iter().any(|job| matches!(job, Job::Fetch(wanted) if wanted == source)) {
                 jobs.push_back(Job::Fetch(source.clone()));
@@ -154,6 +180,10 @@ impl Library {
             Source::Playlists => api.playlists().map(|rows| fresh.rows = rows),
             Source::Shows => api.shows().map(|rows| fresh.rows = rows),
             Source::Albums => api.albums().map(|rows| fresh.rows = rows),
+            Source::Recent => {
+                let playlists = self.lists().get(&Source::Playlists).map(|listing| listing.rows.clone()).unwrap_or_default();
+                api.recent(&playlists).map(|rows| fresh.rows = rows)
+            }
             Source::Episodes(show) => api.episodes(show, |mut page| {
                 fresh.rows.append(&mut page);
                 self.set(source, fresh.clone());

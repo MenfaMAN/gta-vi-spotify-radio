@@ -158,6 +158,41 @@ impl Canvas {
         }
     }
 
+    /// `color` over the rectangle, as strong as `alpha` at its top and thinning to nothing at its foot, the
+    /// top corners rounded by `radius`: the tint Spotify's pages have behind their heads.
+    pub fn wash(&mut self, [x, y, w, h]: [i32; 4], radius: f32, color: [u8; 3], alpha: u8) {
+        for row in y.max(0)..(y + h).min(self.height as i32) {
+            let strength = (1.0 - (row - y) as f32 / h as f32).powf(1.6) * f32::from(alpha);
+            for column in x.max(0)..(x + w).min(self.width as i32) {
+                // Taller than it is, so that only the top corners are rounded.
+                let depth = rounded((column - x) as f32 + 0.5, (row - y) as f32 + 0.5, w as f32, h as f32 + radius * 4.0, radius);
+                if depth > -0.5 {
+                    self.blend(column, row, [color[0], color[1], color[2], strength.round() as u8], depth + 0.5);
+                }
+            }
+        }
+    }
+
+    /// Takes away what is in the rectangle.
+    pub fn erase(&mut self, [x, y, w, h]: [i32; 4]) {
+        for row in y.max(0)..(y + h).min(self.height as i32) {
+            let (from, to) = (x.clamp(0, self.width as i32) as usize, (x + w).clamp(0, self.width as i32) as usize);
+            let line = row as usize * self.width as usize * 4;
+            self.pixels[line + from * 4..line + to * 4].fill(0);
+        }
+    }
+
+    /// Thins what is in the rectangle out towards its foot, to nothing: what goes on below the view.
+    pub fn fade(&mut self, [x, y, w, h]: [i32; 4]) {
+        for row in y.max(0)..(y + h).min(self.height as i32) {
+            let keep = 1.0 - (row - y + 1) as f32 / h as f32;
+            for column in x.max(0)..(x + w).min(self.width as i32) {
+                let at = (row as usize * self.width as usize + column as usize) * 4 + 3;
+                self.pixels[at] = (f32::from(self.pixels[at]) * keep) as u8;
+            }
+        }
+    }
+
     /// The outline, `thick` pixels inwards, of a rectangle with rounded corners.
     pub fn ring(&mut self, [x, y, w, h]: [i32; 4], radius: f32, thick: f32, color: Color) {
         self.shape([x, y, w, h], color, |px, py| {

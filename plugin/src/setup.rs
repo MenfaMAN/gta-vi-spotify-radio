@@ -33,6 +33,8 @@ pub enum Player {
 pub enum Login {
     /// The library can be read: whose it is.
     Connected(String),
+    /// The same, with a login made before something that is asked for now: logging in again mends it.
+    Older(String),
     /// The browser was opened; the listener has not agreed there yet.
     Waiting,
     Failed(String),
@@ -83,6 +85,7 @@ pub fn player_row(player: &Player, take: &str, device: &str, folder: &str) -> Ro
 pub fn library_row(login: &Login, take: &str) -> Row {
     let (state, about) = match login {
         Login::Connected(user) => (format!("Connected as {user}"), "Your playlists, podcasts and albums.".to_string()),
+        Login::Older(user) => (format!("Connected as {user}: log in once more"), format!("Home's recently played needs your word for it. {take} opens Spotify in your browser: agree there.")),
         Login::Waiting => ("Waiting for you in the browser".to_string(), "Agree there, then come back.".to_string()),
         Login::Failed(why) => ("The login did not work".to_string(), format!("{why}. {take} tries again.")),
         Login::HasClient => ("Ready to log in".to_string(), format!("{take} opens Spotify in your browser: agree there.")),
@@ -110,6 +113,7 @@ pub fn library_step(login: &Login, copied: Option<&str>) -> Step {
     match (login, copied_id) {
         (Login::Waiting, _) => Step::Nothing("Agree in your browser"),
         (Login::Connected(_), None) => Step::Nothing("The library is connected"),
+        (Login::Older(_), None) => Step::LogIn,
         (_, Some(id)) => Step::TakeClient(id),
         (Login::NoClient, None) => Step::OpenAppPage,
         (Login::HasClient | Login::Failed(_), None) => Step::LogIn,
@@ -184,6 +188,9 @@ mod tests {
         let row = library_row(&Login::NoClient, "X");
         assert!(row.about.contains(REDIRECT) && !row.good);
         assert_eq!(library_row(&Login::Connected("ada".into()), "X").state, "Connected as ada");
+        let older = library_row(&Login::Older("ada".into()), "X");
+        assert!(!older.good && older.state.starts_with("Connected as ada") && older.about.contains("X opens Spotify"));
+        assert_eq!(library_step(&Login::Older("ada".into()), None), Step::LogIn);
         assert_eq!(library_row(&Login::Failed("Spotify refused the login".into()), "X").about, "Spotify refused the login. X tries again.");
     }
 
