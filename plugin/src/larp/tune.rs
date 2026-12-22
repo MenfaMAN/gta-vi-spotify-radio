@@ -18,6 +18,9 @@ struct Aligned<T>(T);
 const PLAYER: u64 = 0x6471_F11F_F69D_8A77;
 const VEHICLE_OF: u64 = 0xE5D1_5782_9F6B_52FE;
 const RADIO_ON: u64 = 0x31B0_1D2D_A84E_FE7B;
+/// `AUDIO::_GET_ENTITY_RADIO_STATION(entity) -> u32`: the hash of the station a car's radio is playing, 0
+/// without one.
+const RADIO_OF: u64 = 0x3834_62BD_52AD_0E50;
 const YES: u64 = 1;
 const NO: u64 = 0;
 
@@ -41,6 +44,20 @@ pub const KNOWN: [Signature; 8] = [
     (CAR_REQUEST, [0x48, 0x89, 0xc8, 0x8a, 0x4c, 0x24, 0x30, 0x44]),
     (CAR_CHANGE, [0x48, 0x83, 0xec, 0x38, 0x4c, 0x8b, 0x4a, 0x10]),
 ];
+
+/// The station the radio of the car the player sits in is playing, in whichever seat: None on foot and
+/// with that radio off. Script thread only.
+pub fn in_car() -> Option<u32> {
+    let ped = vicehook::native(PLAYER, &[]);
+    if ped == [0; 2] {
+        return None;
+    }
+    let vehicle = vicehook::native(VEHICLE_OF, &[ped[0], ped[1], NO]);
+    if vehicle == [0; 2] {
+        return None;
+    }
+    Some(vicehook::native(RADIO_OF, &[vehicle[0], vehicle[1]])[0] as u32).filter(|station| *station != 0)
+}
 
 pub fn tune_in(hash: u32) -> bool {
     let ped = vicehook::native(PLAYER, &[]);

@@ -49,8 +49,10 @@ static SPOTIFY_HASH: AtomicU32 = AtomicU32::new(0);
 /// Decibels on top of the Spotify station, as f32 bits: the listener sets it in the game.
 pub static SPOTIFY_GAIN: AtomicU32 = AtomicU32::new(0);
 static SPOTIFY_LOGO: Mutex<Option<u64>> = Mutex::new(None);
-/// The player's own radio is on the Spotify station: only then is its sound given to the game.
+/// The player's own radio is on the Spotify station: the account's playback is only taken over then.
 pub(crate) static SPOTIFY_TUNED: AtomicBool = AtomicBool::new(false);
+/// Radios other than the player's own are given the stations' sound as well (the settings file's).
+pub(crate) static OTHER_RADIOS: AtomicBool = AtomicBool::new(true);
 /// The line of ours on the game's subtitle line, to take it off when the plugin goes.
 pub(crate) static LINE: AtomicU32 = AtomicU32::new(0);
 static STARTED: OnceLock<Instant> = OnceLock::new();
@@ -112,6 +114,7 @@ extern "C" fn run() {
     for folder in [folder::data(), folder::logos()] {
         let _ = std::fs::create_dir_all(folder);
     }
+    OTHER_RADIOS.store(config.other_radios, Ordering::SeqCst);
     let subtitles = config.subtitles && larp::subtitle::available();
     if config.subtitles && !subtitles {
         vicehook::log("subtitles are not available on this game build");
@@ -191,6 +194,8 @@ struct Kept {
     described: u32,
     /// Debug: tries made to tune the car in without anyone asking, and when the last one was.
     tune_tries: (u32, Option<Instant>),
+    /// What was last written to the log as heard: the player's own station and the car's.
+    heard: Option<(Option<u32>, Option<u32>)>,
 }
 
 impl Kept {
@@ -224,6 +229,13 @@ impl Kept {
             let _ = std::fs::create_dir_all(&dump);
             larp::describe(Some(&dump)).iter().for_each(|line| vicehook::log(line));
         }
+        // Where the two ways of knowing what is heard part (a passenger's seat), the log says so.
+        let heard = radio.heard();
+        if self.heard != Some(heard) && (heard.0 != heard.1 || self.heard.is_some_and(|(own, car)| own != car)) {
+            let name = |station: Option<u32>| station.map_or("none".to_string(), |hash| format!("{hash:08x}{}", if ours.contains(&hash) { " (ours)" } else { "" }));
+            vicehook::log(&format!("radio: the player's own station is {}, the car they sit in plays {}", name(heard.0), name(heard.1)));
+        }
+        self.heard = Some(heard);
         // Debug: the car is tuned in to the first station by itself; once it was on one of ours it is left
         // alone, so that another station can be tried.
         let on_ours = radio.tuned().is_some_and(|tuned| ours.contains(&tuned));
@@ -237,15 +249,18 @@ impl Kept {
     }
 }
 
-/// Called by the game for audio of a station. Silence unless the player's own radio is on it.
+/// Called by the game for audio of a station, which it does while a radio that is heard is on it: the
+/// player's own, or another one near them (their car when they stepped out, a car going by). All of them
+/// are given the station, as with the game's own; with `other_radios = no` only the player's own is.
 fn fill(station: u32, _stream: u32, samples: &mut [i16]) {
     // In the game's pause menu the radio is asked for audio but not heard: nothing is played into it.
     if since_start().saturating_sub(FRAME_AT.load(Ordering::Relaxed)) > GAME_STOPPED_AFTER {
         return samples.fill(0);
     }
     if station == SPOTIFY_HASH.load(Ordering::Relaxed) && station != 0 {
+        let own = SPOTIFY_TUNED.load(Ordering::Relaxed);
         return match SPOTIFY.get() {
-            Some(soloist) if SPOTIFY_TUNED.load(Ordering::Relaxed) => soloist.fill(samples),
+            Some(soloist) if own || OTHER_RADIOS.load(Ordering::Relaxed) => soloist.fill(samples, own),
             _ => samples.fill(0),
         };
     }

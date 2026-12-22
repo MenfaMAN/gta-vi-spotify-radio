@@ -39,6 +39,10 @@ const READY: usize = RATE as usize * 15 / 100;
 /// More than this is never held: the oldest goes (the game stopped asking for a moment).
 const HELD_MOST: usize = RATE as usize * 6 / 10;
 const LISTENING: Duration = Duration::from_millis(400);
+/// How the sound flowed is written to the log this often while someone listens.
+const FLOW_EVERY: Duration = Duration::from_secs(60);
+/// With nothing gone wrong, only every so many of those.
+const FLOW_CALM: u32 = 5;
 /// Nobody listening for this long pauses Spotify; it carries on when someone listens again.
 const LEFT_AFTER: Duration = Duration::from_millis(1500);
 const TICK: Duration = Duration::from_millis(40);
@@ -108,6 +112,11 @@ struct Inner {
     /// The game is being given audio (enough was held); false after it ran dry.
     flowing: bool,
     filled_at: Option<Instant>,
+    /// When the listener's own radio last asked: only that takes the account's playback over.
+    own_at: Option<Instant>,
+    flow: Flow,
+    /// The quality Spotify says it streams at.
+    tier: String,
     logged_in: bool,
     /// Soloist said whether it has a session: until then nothing is known about the pairing.
     asked_in: bool,
@@ -124,6 +133,31 @@ struct Inner {
     /// The listener paused it themselves: it stays paused when they come back.
     held_by_listener: bool,
     wanted_volume: u32,
+}
+
+/// How the sound flowed to the game since this was last written to the log.
+#[derive(Debug, Default, PartialEq)]
+struct Flow {
+    /// Times the game asked while the sound flowed.
+    asked: u32,
+    /// The least and the most that was held when it asked, in samples.
+    held: (usize, usize),
+    /// Times too little was held, so that the game got silence until enough was held again.
+    dry: u32,
+    /// Samples thrown away because too much was held.
+    thrown: usize,
+}
+
+impl Flow {
+    fn note(&mut self, held: usize) {
+        self.held = if self.asked == 0 { (held, held) } else { (self.held.0.min(held), self.held.1.max(held)) };
+        self.asked += 1;
+    }
+
+    fn told(&self) -> String {
+        let ms = |samples: usize| samples / CHANNELS * 1000 / RATE as usize;
+        format!("Spotify: sound: asked for {} times, {} to {} ms held, ran dry {} times, {} ms thrown away", self.asked, ms(self.held.0), ms(self.held.1), self.dry, ms(self.thrown))
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -156,20 +190,43 @@ impl Soloist {
         Soloist { settings, inner: Mutex::new(inner), pid: AtomicU32::new(0), gain: AtomicU32::new((1.0 / QUIET).to_bits()), held: AtomicBool::new(false), woken: AtomicBool::new(false), log }
     }
 
-    /// The game wants `out.len() / 2` frames now. Never waits: what is not ready is silence.
-    pub fn fill(&self, out: &mut [i16]) {
+    /// The game wants `out.len() / 2` frames now, for the listener's `own` radio or for another one near
+    /// them. Never waits: what is not ready is silence.
+    pub fn fill(&self, out: &mut [i16], own: bool) {
         let mut inner = self.inner();
-        inner.filled_at = Some(Instant::now());
-        if !inner.flowing && inner.queue.len() >= READY * CHANNELS {
+        let now = Instant::now();
+        inner.filled_at = Some(now);
+        if own {
+            inner.own_at = Some(now);
+        }
+        let reserve = READY * CHANNELS;
+        if !inner.flowing && inner.queue.len() >= reserve {
             inner.flowing = true;
         }
-        let count = if inner.flowing { inner.queue.len().min(out.len()) } else { 0 };
-        for (to, from) in out.iter_mut().zip(inner.queue.drain(..count)) {
+        if !inner.flowing {
+            return out.fill(0);
+        }
+        let held = inner.queue.len();
+        inner.flow.note(held);
+        let wanted = out.len();
+        if held >= wanted {
+            for (to, from) in out.iter_mut().zip(inner.queue.drain(..wanted)) {
+                *to = from;
+            }
+            return;
+        }
+        // More is asked for than is held (a radio just switched on asks for half a second at once):
+        // silence first, then what is held beyond the reserve, so that it joins what comes after it.
+        // With the reserve gone too, the flow starts over once enough is held again.
+        let give = held.saturating_sub(reserve) / CHANNELS * CHANNELS;
+        let silent = out.len() - give;
+        out[..silent].fill(0);
+        for (to, from) in out[silent..].iter_mut().zip(inner.queue.drain(..give)) {
             *to = from;
         }
-        out[count..].fill(0);
-        if count < out.len() {
+        if inner.queue.len() < reserve {
             inner.flowing = false;
+            inner.flow.dry += 1;
         }
     }
 
@@ -382,6 +439,7 @@ impl Soloist {
             if inner.queue.len() > HELD_MOST * CHANNELS {
                 let over = inner.queue.len() - READY * CHANNELS;
                 inner.queue.drain(..over);
+                inner.flow.thrown += over;
             }
         }
         client.stop_stream()?;
@@ -453,6 +511,8 @@ impl Soloist {
         let mut left_at: Option<Instant> = None;
         let mut paused_by_us = true;
         let mut started_own = false;
+        let mut flow_at = Instant::now();
+        let mut calm = 0;
         while !stop.load(Ordering::SeqCst) {
             if let Some(ended) = exited(child) {
                 return Err(ended);
@@ -477,6 +537,7 @@ impl Soloist {
                 }
             }
             let mut send: Vec<Value> = Vec::new();
+            let mut flowed: Option<String> = None;
             {
                 let mut inner = self.inner();
                 let link = if inner.logged_in { Link::Ready } else if inner.asked_in { Link::NeedsPairing } else { Link::Starting };
@@ -486,9 +547,23 @@ impl Soloist {
                 let listening = inner.filled_at.is_some_and(|at| at.elapsed() < LISTENING);
                 let playing = inner.status == "playing" || inner.status == "buffering";
                 let may_ask = asked_at.is_none_or(|at| at.elapsed() >= ASK_EVERY);
+                // Another radio than the listener's own plays what the device plays, but does not take
+                // the account's playback over from wherever else it is: only their own radio does.
+                let own = inner.own_at.is_some_and(|at| at.elapsed() < LISTENING);
+                if flow_at.elapsed() >= FLOW_EVERY {
+                    flow_at = Instant::now();
+                    let flow = std::mem::take(&mut inner.flow);
+                    if flow.asked > 0 {
+                        calm += 1;
+                        if flow.dry > 0 || flow.thrown > 0 || calm >= FLOW_CALM {
+                            calm = 0;
+                            flowed = Some(flow.told());
+                        }
+                    }
+                }
                 if inner.logged_in && listening {
                     left_at = None;
-                    if !inner.active && may_ask {
+                    if !inner.active && own && may_ask {
                         asked_at = Some(Instant::now());
                         send.push(command("activate"));
                         if !inner.held_by_listener {
@@ -525,6 +600,9 @@ impl Soloist {
                     send.push(json!({ "type": "command", "command": "set_volume", "volume": wanted }));
                 }
                 send.append(&mut inner.commands);
+            }
+            if let Some(flowed) = flowed {
+                (self.log)(&flowed);
             }
             for message in send {
                 if let Err(error) = socket.send(Message::text(message.to_string())) {
@@ -584,6 +662,12 @@ impl Soloist {
                 }
                 if let Some(volume) = event["volume"].as_u64() {
                     inner.volume = volume as u32;
+                }
+                if let Some(tier) = event["audio_quality"]["tier"].as_str()
+                    && tier != inner.tier
+                {
+                    inner.tier = tier.to_string();
+                    (self.log)(&format!("Spotify: the stream's quality is \"{tier}\" (of low, normal, high, very_high, lossless)"));
                 }
                 if let Some(actions) = event["available_actions"].as_object() {
                     inner.can_shuffle = actions.contains_key("shuffle");
@@ -757,16 +841,59 @@ mod tests {
         let soloist = Soloist::new(Settings { folder: PathBuf::new(), device: String::new(), start: String::new(), volume: 80, log_file: PathBuf::new() }, |_| {});
         let mut out = [7i16; 8];
         soloist.inner().queue.extend([1i16; 100]);
-        soloist.fill(&mut out);
+        soloist.fill(&mut out, true);
         assert_eq!(out, [0; 8]);
         soloist.inner().queue.extend(std::iter::repeat_n(2i16, READY * CHANNELS));
-        soloist.fill(&mut out);
+        soloist.fill(&mut out, true);
         assert_eq!(out, [1; 8]);
+        // Too little held: silence, and what is held stays for when the flow starts over.
         soloist.inner().queue.truncate(4);
-        soloist.fill(&mut out);
-        assert_eq!(out, [1, 1, 1, 1, 0, 0, 0, 0]);
+        soloist.fill(&mut out, true);
+        let after = {
+            let inner = soloist.inner();
+            (inner.queue.len(), inner.flow.dry)
+        };
+        assert_eq!((out, after), ([0; 8], (4, 1)));
         soloist.inner().queue.extend([3i16; 100]);
-        soloist.fill(&mut out);
+        soloist.fill(&mut out, true);
         assert_eq!(out, [0; 8]);
+    }
+
+    #[test]
+    fn a_radio_just_switched_on_gets_silence_first_and_the_sound_joined_to_what_follows() {
+        let soloist = Soloist::new(Settings { folder: PathBuf::new(), device: String::new(), start: String::new(), volume: 80, log_file: PathBuf::new() }, |_| {});
+        // The reserve and four samples more are held; the game asks for far more than that at once.
+        soloist.inner().queue.extend([5i16; 4]);
+        soloist.inner().queue.extend(std::iter::repeat_n(6i16, READY * CHANNELS));
+        let mut out = vec![7i16; READY * CHANNELS * 3];
+        soloist.fill(&mut out, false);
+        let (silent, sound) = out.split_at(out.len() - 4);
+        assert!(silent.iter().all(|sample| *sample == 0));
+        assert_eq!(sound, [5; 4]);
+        // The reserve is still there and the flow goes on: the next, usual, question is answered in full.
+        let after = {
+            let inner = soloist.inner();
+            (inner.queue.len(), inner.flowing, inner.flow.dry)
+        };
+        assert_eq!(after, (READY * CHANNELS, true, 0));
+        let mut out = [7i16; 8];
+        soloist.fill(&mut out, false);
+        assert_eq!(out, [6; 8]);
+    }
+
+    #[test]
+    fn only_the_listeners_own_radio_is_noted_as_theirs_and_the_flow_is_told() {
+        let soloist = Soloist::new(Settings { folder: PathBuf::new(), device: String::new(), start: String::new(), volume: 80, log_file: PathBuf::new() }, |_| {});
+        let mut out = [0i16; 8];
+        soloist.fill(&mut out, false);
+        let asked = |soloist: &Soloist| {
+            let inner = soloist.inner();
+            (inner.filled_at.is_some(), inner.own_at.is_some())
+        };
+        assert_eq!(asked(&soloist), (true, false));
+        soloist.fill(&mut out, true);
+        assert_eq!(asked(&soloist), (true, true));
+        let flow = Flow { asked: 1800, held: (9600, 19200), dry: 2, thrown: 48_000 };
+        assert_eq!(flow.told(), "Spotify: sound: asked for 1800 times, 100 to 200 ms held, ran dry 2 times, 500 ms thrown away");
     }
 }

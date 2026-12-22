@@ -146,10 +146,22 @@ impl Radio {
         }
     }
 
+    /// The station the player hears in their car. At the wheel the game keeps it as the player's own
+    /// station; in a passenger's seat it does not (the driver's radio is not the player's), so the car
+    /// they sit in is asked as well, and one of ours playing there counts.
     pub fn tuned(&self) -> Option<u32> {
-        let current = read::<u64>(manager()? + CURRENT).filter(|station| *station != 0)?;
-        block::number(current)?;
-        block::hash_of(current)
+        let (own, car) = self.heard();
+        heard_of(own, car, |hash| self.listings.iter().any(|listing| listing.hash == hash))
+    }
+
+    /// What the game keeps as the player's own station, and what the car they sit in is playing.
+    pub fn heard(&self) -> (Option<u32>, Option<u32>) {
+        let own = || {
+            let current = read::<u64>(manager()? + CURRENT).filter(|station| *station != 0)?;
+            block::number(current)?;
+            block::hash_of(current)
+        };
+        (own(), super::tune::in_car())
     }
 
     pub fn show_song(&self, hash: u32, title: &str, artist: &str) -> bool {
@@ -379,6 +391,32 @@ fn settings_of(station: u64) -> Option<Settings> {
     read(read::<u64>(station + STATION_SETTINGS)?)
 }
 
+/// The station that counts as heard: one of ours playing in the car the player sits in, else the
+/// player's own station as it always was.
+fn heard_of(own: Option<u32>, car: Option<u32>, ours: impl Fn(u32) -> bool) -> Option<u32> {
+    car.filter(|station| ours(*station)).or(own)
+}
+
 fn manager() -> Option<u64> {
     read(image(MANAGER)).filter(|manager| *manager != 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_passengers_car_playing_one_of_ours_counts_as_heard() {
+        let ours = |hash: u32| hash == 7 || hash == 8;
+        // At the wheel: both say the same.
+        assert_eq!(heard_of(Some(7), Some(7), ours), Some(7));
+        // A passenger: the player's own station is none, or an old one; the car's is what is heard.
+        assert_eq!(heard_of(None, Some(7), ours), Some(7));
+        assert_eq!(heard_of(Some(3), Some(8), ours), Some(8));
+        assert_eq!(heard_of(Some(8), Some(7), ours), Some(7));
+        // The car on a station of the game's, or silent, or no car: as it always was.
+        assert_eq!(heard_of(Some(7), Some(3), ours), Some(7));
+        assert_eq!(heard_of(Some(3), None, ours), Some(3));
+        assert_eq!(heard_of(None, None, ours), None);
+    }
 }

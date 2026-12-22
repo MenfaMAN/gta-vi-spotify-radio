@@ -158,11 +158,18 @@ pub fn native(id: u64, cells: &[u64]) -> [u64; 2] {
     }
 }
 
+/// A line in the loader's log, with the time of day (UTC, as the launcher's log has it): the loader's
+/// lines carry none.
 pub fn log(text: &str) {
-    let (Some(api), Some(text)) = (api(), c_text(&format!("spotify_radio: {text}"))) else {
+    let (Some(api), Some(text)) = (api(), c_text(&format!("spotify_radio: {} {text}", clock(std::time::SystemTime::now())))) else {
         return;
     };
     unsafe { (api.log_line)(text.as_ptr()) };
+}
+
+fn clock(at: std::time::SystemTime) -> String {
+    let seconds = at.duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs()) % 86_400;
+    format!("{:02}:{:02}:{:02}", seconds / 3600, seconds / 60 % 60, seconds % 60)
 }
 
 fn api() -> Option<&'static Api> {

@@ -49,6 +49,9 @@ pub struct Config {
     /// Decibels on top of the station until the listener sets a boost in the game: Spotify evens its
     /// loudness out low.
     pub spotify_gain: f32,
+    /// Other radios near the listener that are on a station of ours play it too (their own car when
+    /// they stepped out of it, a car going by): the stations are on the air, as the game's own are.
+    pub other_radios: bool,
     /// A picture for the station's tile on the radio menu. Empty: the plugin's own.
     pub spotify_logo: PathBuf,
     /// The demo's library with something of it made out to play, and no Spotify at all: for a look at the
@@ -86,6 +89,7 @@ impl Default for Config {
             spotify_start: String::new(),
             spotify_volume: 100,
             spotify_gain: 3.0,
+            other_radios: true,
             spotify_logo: PathBuf::new(),
             demo: false,
         }
@@ -161,6 +165,9 @@ impl Config {
             format!("spotify_volume = {}", self.spotify_volume),
             "# Decibels on top of the station, -20 to 10, until a boost is set on the Settings page.".to_string(),
             format!("spotify_gain = {}", self.spotify_gain),
+            "# Whether other radios near you play the station too (your car when you step out of it, a car".to_string(),
+            "# going by), as they do the game's own stations: yes or no.".to_string(),
+            format!("other_radios = {}", yes(self.other_radios)),
             "# Your own picture for the tile on the radio menu (a square PNG or JPEG). Empty: the plugin's.".to_string(),
             format!("spotify_logo = {}", self.spotify_logo.display()),
             String::new(),
@@ -219,6 +226,7 @@ fn parse(text: &str) -> (Config, Vec<String>) {
             "spotify_volume" => config.spotify_volume = value.parse().ok().map_or(config.spotify_volume, |volume: u32| volume.min(100)),
             "spotify_gain" => config.spotify_gain = value.parse().ok().map_or(config.spotify_gain, |gain: f32| gain.clamp(-20.0, 10.0)),
             "spotify_logo" => config.spotify_logo = PathBuf::from(value),
+            "other_radios" => config.other_radios = only_yes,
             "demo" => config.demo = only_yes,
             "debug" => config.debug = only_yes,
             _ => unknown.push(line.to_string()),
@@ -233,7 +241,7 @@ mod tests {
 
     #[test]
     fn the_file_written_reads_back_as_itself() {
-        let config = Config { play_pause: keys::SPACE, volume: -3.5, subtitles: false, subtitles_folder: "D:\\Subtitles".into(), debug: true, speaker: "Host".into(), speaker_always: false, speaker_color: "TEAL".into(), spotify: false, spotify_folder: "F:\\Soloist".into(), spotify_volume: 60, spotify_gain: -2.5, spotify_logo: "D:\\Art\\mine.png".into(), demo: true, ..Config::default() };
+        let config = Config { play_pause: keys::SPACE, volume: -3.5, subtitles: false, subtitles_folder: "D:\\Subtitles".into(), debug: true, speaker: "Host".into(), speaker_always: false, speaker_color: "TEAL".into(), spotify: false, spotify_folder: "F:\\Soloist".into(), spotify_volume: 60, spotify_gain: -2.5, other_radios: false, spotify_logo: "D:\\Art\\mine.png".into(), demo: true, ..Config::default() };
         assert_eq!(parse(&config.write()), (config, Vec::new()));
         assert_eq!(parse(&Config::default().write()), (Config::default(), Vec::new()));
     }

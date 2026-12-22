@@ -80,6 +80,19 @@ def focus():
             time.sleep(0.4)
             return hwnd
         time.sleep(0.05)
+    # A window that keeps the keyboard to itself (Remote Desktop, even minimised) does not give way to
+    # that: its input is joined to ours for the moment of asking.
+    front = user32.GetForegroundWindow()
+    theirs, ours = user32.GetWindowThreadProcessId(front, None), ctypes.windll.kernel32.GetCurrentThreadId()
+    user32.AttachThreadInput(ours, theirs, True)
+    user32.BringWindowToTop(hwnd)
+    user32.SetForegroundWindow(hwnd)
+    user32.AttachThreadInput(ours, theirs, False)
+    for _ in range(40):
+        if user32.GetForegroundWindow() == hwnd:
+            time.sleep(0.4)
+            return hwnd
+        time.sleep(0.05)
     sys.exit("the game window did not come to the front")
 
 

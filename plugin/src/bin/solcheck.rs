@@ -42,7 +42,7 @@ fn main() {
         // The game asks in step with real time.
         let due = (started.elapsed().as_secs_f64() * f64::from(RATE)) as usize * 2;
         while pcm.len() + BLOCK <= due {
-            soloist.fill(&mut block);
+            soloist.fill(&mut block, true);
             pcm.extend_from_slice(&block);
         }
         let now = soloist.now();

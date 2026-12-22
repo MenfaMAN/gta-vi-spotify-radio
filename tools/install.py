@@ -84,6 +84,9 @@ spotify_start =
 spotify_volume = 100
 # Decibels on top of the station, -20 to 10, until a boost is set on the Settings page.
 spotify_gain = 3
+# Whether other radios near you play the station too (your car when you step out of it, a car going by),
+# as they do the game's own stations: yes or no.
+other_radios = yes
 # Your own picture for the tile on the radio menu (a square PNG or JPEG). Empty: the plugin's.
 spotify_logo =
 
