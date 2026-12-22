@@ -56,8 +56,8 @@ source in three commands.
   in time with the speech, on the game's own subtitle line, with a coloured speaker name as the game
   writes its own characters.
 - **A settings page in the same menu.** Connect your account from inside the game: the page says what
-  is still missing and its button does the next step (opens the right web page, takes the key or the
-  Client ID you copied there, opens the login). On the same page: subtitles on or off, a volume boost,
+  is still missing and its button does the next step (opens the right web page, takes the key you
+  copied there, fills in the form for your Spotify app, opens the login). On the same page: subtitles on or off, a volume boost,
   how much of the game shows through the panel, its colour, and whether a held trigger keeps moving.
   What you set is kept between sessions.
 - **Made for the pad.** The left thumb holds the radio menu open, so everything else is on the right
@@ -165,12 +165,18 @@ Then, once:
      unpack it into. The next opens the key page: make your key there and copy it. Press again and the
      key is given to the player and taken off the clipboard. Then pick **GTA VI car radio** once in the
      Spotify app's device list; that pairs the car with your account.
-   - **Spotify library.** The first press opens Spotify's developer page: make an app there with the
-     redirect address `http://127.0.0.1:5588/login` and copy its Client ID. Press again and a page
-     opens in your browser with one button, **Continue to Spotify**: press it, then **Agree** on
+   - **Spotify library.** Spotify wants every listener to have a developer app of their own (one
+     app serves five people at most), so the first press makes yours with you: it opens Spotify's
+     developer page in your browser and fills in the form (name, description, redirect address).
+     You tick the box about Spotify's Developer Terms and press **Save**; that agreement is yours to
+     make. The mod reads the new app's Client ID off the page by itself, and a page opens
+     with one button, **Continue to Spotify**: press it, then **Agree** on
      Spotify's page. (The button is there because Spotify's Agree fails with "Something went wrong"
      the first time its page is loaded in a tab; the button loads it twice for you. Should you see
-     that error anyway, reload the page with F5 and press Agree again.) It asks to read your playlists, saved shows and albums and
+     that error anyway, reload the page with F5 and press Agree again.) The form-filling works in Chrome, Edge, Brave and Opera (a small PowerShell script,
+     `connect-app.ps1` beside the player, reads only pages of developer.spotify.com and never opens
+     the client secret). In another browser make the app by hand: redirect address
+     `http://127.0.0.1:5588/login`, copy its Client ID, press the row again. It asks to read your playlists, saved shows and albums and
      what you played recently (for Home), and to see and start playback on your devices. No client secret is used, and the login is stored in one
      file on your PC.
 

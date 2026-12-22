@@ -89,7 +89,7 @@ pub fn library_row(login: &Login, take: &str) -> Row {
         Login::Waiting => ("Waiting for you in the browser".to_string(), "Press Continue to Spotify there, then Agree, and come back.".to_string()),
         Login::Failed(why) => ("The login did not work".to_string(), format!("{why}. {take} tries again.")),
         Login::HasClient => ("Ready to log in".to_string(), format!("{take} opens your browser: press Continue to Spotify there, then Agree.")),
-        Login::NoClient => ("Not connected".to_string(), format!("{take} opens Spotify's developer page. Make an app with the redirect address {REDIRECT}, copy its Client ID, press {take} again.")),
+        Login::NoClient => ("Not connected".to_string(), format!("{take} opens Spotify's developer page with your app's form filled in: tick the terms box there and press Save.")),
     };
     Row { title: "Spotify library", state, about, good: matches!(login, Login::Connected(_)) }
 }
@@ -186,7 +186,7 @@ mod tests {
         assert!(player_row(&Player::Missing, "P", "car", r"D:\Radio\soloist\bin").about.starts_with(r"P downloads Spotify's player and opens D:\Radio\soloist\bin"));
         assert!(player_row(&Player::Ready, "X", "car", "").good);
         let row = library_row(&Login::NoClient, "X");
-        assert!(row.about.contains(REDIRECT) && !row.good);
+        assert!(row.about.starts_with("X opens Spotify's developer page") && !row.good);
         assert_eq!(library_row(&Login::Connected("ada".into()), "X").state, "Connected as ada");
         let older = library_row(&Login::Older("ada".into()), "X");
         assert!(!older.good && older.state.starts_with("Connected as ada") && older.about.contains("X opens your browser"));

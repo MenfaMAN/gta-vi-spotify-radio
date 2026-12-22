@@ -4,7 +4,7 @@
 
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -19,6 +19,11 @@ const NO_WINDOW: u32 = 0x0800_0000;
 const LOGIN_WAIT: Duration = Duration::from_secs(600);
 /// The id of the listener's app, kept beside the player so that it is asked for once.
 const CLIENT_FILE: &str = "client_id.txt";
+/// The helper that makes the listener's app with them (see the file's own head), written beside the
+/// player and run from there: it opens Spotify's developer page, fills in the form and, once the app is
+/// there, writes its id into `CLIENT_FILE`.
+const APP_HELPER: &str = include_str!("../assets/connect-app.ps1");
+const APP_HELPER_FILE: &str = "connect-app.ps1";
 /// While the player's program is missing its folder is looked into this often.
 const LOOK_EVERY: Duration = Duration::from_secs(3);
 
@@ -38,6 +43,8 @@ pub struct Connect {
     login_file: PathBuf,
     device: String,
     client: Option<String>,
+    /// The app helper, while it runs.
+    helper: Option<Child>,
     work: Arc<Mutex<Work>>,
     looked_at: Instant,
     /// `demo = yes`: everything is made out to be connected and no step does anything.
@@ -48,7 +55,7 @@ pub struct Connect {
 impl Connect {
     pub fn new(soloist: Arc<Soloist>, library: Arc<Library>, folder: PathBuf, login_file: PathBuf, device: String, demo: bool, log: fn(&str)) -> Connect {
         let client = std::fs::read_to_string(folder.join(CLIENT_FILE)).ok().and_then(|text| setup::client_id(&text));
-        Connect { soloist, library, folder, login_file, device, client, work: Arc::default(), looked_at: Instant::now(), demo, log }
+        Connect { soloist, library, folder, login_file, device, client, helper: None, work: Arc::default(), looked_at: Instant::now(), demo, log }
     }
 
     fn player(&self) -> Player {
@@ -99,6 +106,15 @@ impl Connect {
             if self.player() == Player::Missing {
                 // The listener may have unpacked the player by now.
                 self.soloist.wake();
+            }
+            // The helper has the app's id: the login follows without another press.
+            if self.client.is_none() && self.helper.is_some() {
+                if let Some(id) = std::fs::read_to_string(self.folder.join(CLIENT_FILE)).ok().and_then(|text| setup::client_id(&text)) {
+                    (self.log)("Spotify: settings: the app's id was read off the developer page; the login is opened");
+                    self.client = Some(id);
+                    self.helper = None;
+                    return Some(self.log_in());
+                }
             }
         }
         let mut work = self.work.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -153,8 +169,12 @@ impl Connect {
                 "The key is taken".to_string()
             }
             Step::OpenAppPage => {
-                open(setup::APP_PAGE);
-                "Spotify's developer page is open in your browser".to_string()
+                if self.start_helper() {
+                    "Your browser fills in the form for your app: tick the terms box there and press Save".to_string()
+                } else {
+                    open(setup::APP_PAGE);
+                    "Spotify's developer page is open in your browser".to_string()
+                }
             }
             Step::TakeClient(id) => {
                 let _ = std::fs::write(self.folder.join(CLIENT_FILE), &id);
@@ -162,6 +182,40 @@ impl Connect {
                 self.log_in()
             }
             Step::LogIn => self.log_in(),
+        }
+    }
+
+    /// Starts the app helper (anew, when it runs already: the listener asked again). False when it cannot
+    /// be started: the page is then opened as it is, for making the app by hand.
+    fn start_helper(&mut self) -> bool {
+        if let Some(mut old) = self.helper.take() {
+            let _ = old.kill();
+            let _ = old.wait();
+        }
+        let script = self.folder.join(APP_HELPER_FILE);
+        if std::fs::create_dir_all(&self.folder).is_err() || std::fs::write(&script, APP_HELPER).is_err() {
+            return false;
+        }
+        let said = std::fs::File::create(self.folder.join("connect-app.log")).map(Stdio::from).unwrap_or_else(|_| Stdio::null());
+        let started = Command::new("powershell.exe")
+            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File"])
+            .arg(&script)
+            .arg("-Out")
+            .arg(self.folder.join(CLIENT_FILE))
+            .stdin(Stdio::null())
+            .stdout(said)
+            .stderr(Stdio::null())
+            .creation_flags(NO_WINDOW)
+            .spawn();
+        match started {
+            Ok(child) => {
+                self.helper = Some(child);
+                true
+            }
+            Err(why) => {
+                (self.log)(&format!("Spotify: settings: the app helper did not start: {why}"));
+                false
+            }
         }
     }
 

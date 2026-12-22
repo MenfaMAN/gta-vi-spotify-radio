@@ -50,10 +50,12 @@ Tell them, in these words or your own:
 1. Start the game, get in a car, hold the radio button (D-pad Left) and go to the Spotify tile.
 2. The panel under the radio bar opens on **Settings**. Its first two rows, *Spotify player* and
    *Spotify library*, each have one button (`X` on the pad, `P` on the keyboard). Every press does the
-   next step and says what to do: it opens the right web page, takes the key or the Client ID they
-   copied there, opens the login.
-3. They need Spotify Premium. The redirect address for the app they make on Spotify's developer page
-   is `http://127.0.0.1:5588/login`.
+   next step and says what to do: it opens the right web page, takes the key they copied there,
+   fills in the form for their Spotify developer app (they tick the terms box and press Save
+   themselves; the Client ID is then read off the page), opens the login.
+3. They need Spotify Premium. Should the form not fill itself in (a browser other than Chrome, Edge,
+   Brave or Opera), the app is made by hand: redirect address `http://127.0.0.1:5588/login`, copy its
+   Client ID, press the row again.
 
 ## Rules
 
