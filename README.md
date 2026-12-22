@@ -27,7 +27,8 @@ clone it, read AGENTS.md, and run python tools/setup.py --app "<the folder that 
 game closed. Then tell me what to do in the game to connect my Spotify account.
 ```
 
-Or do the same yourself: [Install](#install) below is three commands.
+Or do it yourself: [Download](#download) is a zip to unpack, [Install](#install) builds it from the
+source in three commands.
 
 > The pictures are the plugin's demo mode (`demo = yes`): a library of well-known songs, albums and
 > shows that is nobody's account, with nothing playing. Their covers are loaded from a public music
@@ -98,16 +99,32 @@ seconds, and `End` tunes the car you sit in to the station without the menu. Eve
   0.9.5, whose core reports itself as 0.7.1.
 - **Spotify Premium**, Spotify's headless player **Soloist** and an API key for it from Spotify for
   Developers. The settings page in the game leads you to both.
-- Windows, [Rust](https://rustup.rs) and Python 3.11 or later to build and install.
+- Windows. To build it yourself also [Rust](https://rustup.rs) and Python 3.11 or later; the
+  [download](#download) needs neither.
 - A pad is optional; the mod was built and tried with an Xbox Series pad.
 
 Want a look first? Install with `--demo` (or set `demo = yes` in the settings file): the panel shows
 the demo library of the pictures above and works without Spotify, Soloist or an account. Nothing is
 played in it.
 
+## Download
+
+No building: take `gta-vi-spotify-radio-<version>.zip` from
+[Releases](https://github.com/MenfaMAN/gta-vi-spotify-radio/releases/latest) and, with the game closed, unpack it into the
+folder that has `vodka.exe`. The VISE loader has to be in that folder already (runner bundle 0.9.5, see
+[What you need](#what-you-need)).
+
+The zip holds the plugin (`plugins/spotify_radio.asi`), the licence, the disclaimer and an `INSTALL.txt`
+with the same steps. It holds no settings file: the plugin writes `plugins/spotify_radio.ini` with the
+defaults at its first start, and an update leaves yours alone. If you play with frame generation, have
+`enable_overlay = false` and `frame_gen_compat = safe` in `vise.ini`. Then go on at step 5 of
+[Install](#install): connecting Spotify, once, in the game.
+
+The zip is made by `python tools/release.py` from this source; the release page gives its SHA-256.
+
 ## Install
 
-With the game closed:
+To build it from the source instead. With the game closed:
 
 ```
 git clone https://github.com/MenfaMAN/gta-vi-spotify-radio
