@@ -85,10 +85,10 @@ pub fn player_row(player: &Player, take: &str, device: &str, folder: &str) -> Ro
 pub fn library_row(login: &Login, take: &str) -> Row {
     let (state, about) = match login {
         Login::Connected(user) => (format!("Connected as {user}"), "Your playlists, podcasts and albums.".to_string()),
-        Login::Older(user) => (format!("Connected as {user}: log in once more"), format!("Home's recently played needs your word for it. {take} opens Spotify in your browser: agree there.")),
-        Login::Waiting => ("Waiting for you in the browser".to_string(), "Agree there, then come back.".to_string()),
+        Login::Older(user) => (format!("Connected as {user}: log in once more"), format!("Home's recently played needs your word for it. {take} opens your browser: press Continue to Spotify there, then Agree.")),
+        Login::Waiting => ("Waiting for you in the browser".to_string(), "Press Continue to Spotify there, then Agree, and come back.".to_string()),
         Login::Failed(why) => ("The login did not work".to_string(), format!("{why}. {take} tries again.")),
-        Login::HasClient => ("Ready to log in".to_string(), format!("{take} opens Spotify in your browser: agree there.")),
+        Login::HasClient => ("Ready to log in".to_string(), format!("{take} opens your browser: press Continue to Spotify there, then Agree.")),
         Login::NoClient => ("Not connected".to_string(), format!("{take} opens Spotify's developer page. Make an app with the redirect address {REDIRECT}, copy its Client ID, press {take} again.")),
     };
     Row { title: "Spotify library", state, about, good: matches!(login, Login::Connected(_)) }
@@ -111,7 +111,7 @@ pub fn player_step(player: &Player, copied: Option<&str>) -> Step {
 pub fn library_step(login: &Login, copied: Option<&str>) -> Step {
     let copied_id = copied.and_then(client_id);
     match (login, copied_id) {
-        (Login::Waiting, _) => Step::Nothing("Agree in your browser"),
+        (Login::Waiting, _) => Step::Nothing("Go on in your browser: Continue to Spotify, then Agree"),
         (Login::Connected(_), None) => Step::Nothing("The library is connected"),
         (Login::Older(_), None) => Step::LogIn,
         (_, Some(id)) => Step::TakeClient(id),
@@ -189,7 +189,7 @@ mod tests {
         assert!(row.about.contains(REDIRECT) && !row.good);
         assert_eq!(library_row(&Login::Connected("ada".into()), "X").state, "Connected as ada");
         let older = library_row(&Login::Older("ada".into()), "X");
-        assert!(!older.good && older.state.starts_with("Connected as ada") && older.about.contains("X opens Spotify"));
+        assert!(!older.good && older.state.starts_with("Connected as ada") && older.about.contains("X opens your browser"));
         assert_eq!(library_step(&Login::Older("ada".into()), None), Step::LogIn);
         assert_eq!(library_row(&Login::Failed("Spotify refused the login".into()), "X").about, "Spotify refused the login. X tries again.");
     }

@@ -172,7 +172,7 @@ impl Connect {
         };
         let mut work = self.work.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if work.login == Some(Login::Waiting) {
-            return "Agree in your browser".to_string();
+            return "Go on in your browser: Continue to Spotify, then Agree".to_string();
         }
         work.login = Some(Login::Waiting);
         drop(work);
@@ -193,7 +193,7 @@ impl Connect {
                 }
             }
         });
-        "Spotify is open in your browser: agree there".to_string()
+        "Your browser is open: press Continue to Spotify there, then Agree".to_string()
     }
 }
 

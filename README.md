@@ -166,8 +166,11 @@ Then, once:
      key is given to the player and taken off the clipboard. Then pick **GTA VI car radio** once in the
      Spotify app's device list; that pairs the car with your account.
    - **Spotify library.** The first press opens Spotify's developer page: make an app there with the
-     redirect address `http://127.0.0.1:5588/login` and copy its Client ID. Press again and the login
-     opens in your browser; agree there. It asks to read your playlists, saved shows and albums and
+     redirect address `http://127.0.0.1:5588/login` and copy its Client ID. Press again and a page
+     opens in your browser with one button, **Continue to Spotify**: press it, then **Agree** on
+     Spotify's page. (The button is there because Spotify's Agree fails with "Something went wrong"
+     the first time its page is loaded in a tab; the button loads it twice for you. Should you see
+     that error anyway, reload the page with F5 and press Agree again.) It asks to read your playlists, saved shows and albums and
      what you played recently (for Home), and to see and start playback on your devices. No client secret is used, and the login is stored in one
      file on your PC.
 

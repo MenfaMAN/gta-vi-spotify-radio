@@ -243,16 +243,23 @@ impl Api {
 /// Logs in once: gives the address to open in the listener's browser through `open`, waits for them to agree
 /// there for as long as `wait`, and saves the login in `file`. Gives the account's name.
 pub fn login(client_id: &str, file: &Path, wait: Duration, open: impl FnOnce(&str)) -> Result<String, String> {
+    login_for(SCOPES, client_id, file, wait, open)
+}
+
+/// The same, asking the listener for `scopes` only.
+pub fn login_for(scopes: &str, client_id: &str, file: &Path, wait: Duration, open: impl FnOnce(&str)) -> Result<String, String> {
     let listener = TcpListener::bind(LISTEN).map_err(|error| format!("cannot listen on {LISTEN}: {error}"))?;
     let verifier = random_text(64)?;
     let state = random_text(16)?;
     let challenge = base64_url(&Sha256::digest(verifier.as_bytes()));
-    open(&format!(
-        "{ACCOUNTS}/authorize?response_type=code&client_id={client_id}&scope={}&redirect_uri={}&state={state}&code_challenge_method=S256&code_challenge={challenge}",
-        percent(SCOPES),
+    let address = format!(
+        "{ACCOUNTS}/en/authorize?response_type=code&client_id={client_id}&scope={}&redirect_uri={}&state={state}&code_challenge_method=S256&code_challenge={challenge}",
+        percent(scopes),
         percent(REDIRECT)
-    ));
-    let code = wait_for_code(&listener, &state, wait)?;
+    );
+    // The browser is sent to a page of ours first, not straight to Spotify's: see `first_page`.
+    open(&format!("http://{LISTEN}/"));
+    let code = wait_for_code(&listener, &state, wait, &address)?;
     let agent = agent();
     let form = [("grant_type", "authorization_code"), ("code", code.as_str()), ("redirect_uri", REDIRECT), ("client_id", client_id), ("code_verifier", verifier.as_str())];
     let mut login = Login { client_id: client_id.to_string(), ..Login::default() };
@@ -270,9 +277,13 @@ pub fn login(client_id: &str, file: &Path, wait: Duration, open: impl FnOnce(&st
 }
 
 /// The browser comes back to us with `?code=…&state=…` once the listener agreed, or with `?error=…`.
-fn wait_for_code(listener: &TcpListener, state: &str, wait: Duration) -> Result<String, String> {
+/// The code the browser comes back with once the listener agreed. A browser coming back from the page of
+/// an earlier try (its tab was left open and agreed in) is sent on to this try's page at `address`, a few
+/// times at most: Spotify, having their word already, sends it straight back with the right answer.
+fn wait_for_code(listener: &TcpListener, state: &str, wait: Duration, address: &str) -> Result<String, String> {
     listener.set_nonblocking(true).map_err(|error| error.to_string())?;
     let started = std::time::Instant::now();
+    let mut sent_on = 0;
     loop {
         let mut stream = match listener.accept() {
             Ok((stream, _)) => stream,
@@ -287,20 +298,33 @@ fn wait_for_code(listener: &TcpListener, state: &str, wait: Duration) -> Result<
         let mut request = [0u8; 4096];
         let length = stream.read(&mut request).unwrap_or(0);
         let request = String::from_utf8_lossy(&request[..length]).to_string();
-        let query = request.split_whitespace().nth(1).and_then(|path| path.split_once('?')).map(|(_, query)| query.to_string()).unwrap_or_default();
+        let asked = request.split_whitespace().nth(1).unwrap_or_default().to_string();
+        if asked == "/" {
+            let _ = stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{}", first_page(address)).as_bytes());
+            continue;
+        }
+        let query = asked.split_once('?').map(|(_, query)| query.to_string()).unwrap_or_default();
         let value = |name: &str| query.split('&').filter_map(|pair| pair.split_once('=')).find(|(key, _)| *key == name).map(|(_, value)| value.to_string());
-        let answer = |text: &str| format!("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n<html><body style=\"font-family:sans-serif;background:#121212;color:#fff;padding:3em\"><h2>{text}</h2></body></html>");
+        let answer = |text: &str| format!("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n<html><body style=\"font-family:sans-serif;background:#121212;color:#fff;padding:3em\"><h2>{text}</h2>{TELLS_THE_FIRST_PAGE}</body></html>");
         if let Some(error) = value("error") {
             let _ = stream.write_all(answer("Not connected. You can close this tab.").as_bytes());
             return Err(format!("Spotify said: {error}"));
         }
-        match value("code").filter(|_| value("state").as_deref() == Some(state)) {
-            Some(code) => {
+        match came_back(value("code"), value("state").as_deref(), state, sent_on) {
+            Back::Agreed(code) => {
                 let _ = stream.write_all(answer("The car radio can read your Spotify library now. You can close this tab.").as_bytes());
                 return Ok(code);
             }
+            Back::FromAnEarlierTry => {
+                sent_on += 1;
+                eprintln!("the browser came back from the page of an earlier try: sent on to this one's");
+                let _ = stream.write_all(format!("HTTP/1.1 302 Found\r\nLocation: {address}\r\nConnection: close\r\n\r\n").as_bytes());
+            }
+            Back::StaleForGood => {
+                let _ = stream.write_all(answer("This tab is from an earlier try. Close every Spotify tab, then start the login once more.").as_bytes());
+            }
             // The browser also asks for the favicon and the like.
-            None => {
+            Back::Other => {
                 let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n");
             }
         }
@@ -330,6 +354,85 @@ fn save(file: &Path, login: &Login) -> Result<(), String> {
     let saved = json!({ "client_id": login.client_id, "scope": login.scope, "refresh_token": login.refresh_token, "access_token": login.access_token, "expires_at": login.expires_at, "user": login.user, "user_id": login.user_id });
     let part = file.with_extension("part");
     std::fs::write(&part, saved.to_string()).and_then(|()| std::fs::rename(&part, file)).map_err(|error| format!("cannot save {}: {error}", file.display()))
+}
+
+/// The page the browser is sent to first, with one button that goes on to Spotify's page at `address`.
+///
+/// Why not straight there: the Agree button of Spotify's page fails the first time that page is loaded in
+/// a tab ("Something went wrong"; its request is answered 400 "errorCSRF") and works once the same tab has
+/// loaded it a second time. Seen in Chrome, logged in to Spotify, in December 2026: every first load
+/// failed, every second one worked; loading it in another tab before, or another of Spotify's pages in
+/// the same tab, did not help. So the button opens Spotify's page in a new tab and, as soon as it has
+/// arrived, sends that tab there once more: what the listener sees is the second load, and Agree works at
+/// the first press. A button and not at once, since a browser lets a page open a tab only on a press.
+fn first_page(address: &str) -> String {
+    let address = address.replace('\\', "").replace('"', "%22").replace('<', "%3C").replace('>', "%3E");
+    FIRST_PAGE.replace("{address}", &address)
+}
+
+/// In the page the browser comes back to: when the first page is still there (it opened this tab), the
+/// answer is shown on it and this tab closes itself, so that one tab is left and not two.
+const TELLS_THE_FIRST_PAGE: &str = r#"<script>try { if (window.opener && window.opener.heard) { window.opener.heard(document.querySelector("h2").textContent); window.close(); } } catch (error) {}</script>"#;
+
+const FIRST_PAGE: &str = r##"<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Connect Spotify to the car radio</title>
+<style>body{font-family:system-ui,sans-serif;background:#121212;color:#fff;margin:0;display:flex;min-height:100vh;align-items:center;justify-content:center}
+main{max-width:30em;padding:2em}h1{font-size:1.7em;margin:0 0 .6em}p{color:#b3b3b3;line-height:1.5}
+button{font:inherit;font-weight:700;background:#1ed760;color:#000;border:0;border-radius:2em;padding:.9em 2.2em;margin:1em 0;cursor:pointer}
+button:disabled{background:#535353;color:#b3b3b3;cursor:default}small{color:#7a7a7a}</style></head><body><main>
+<h1>Connect Spotify to the car radio</h1>
+<p id="what">Spotify asks you next whether the radio may read your playlists, podcasts, albums and what you played lately, and start playback on your devices. Nothing leaves your PC but those requests to Spotify.</p>
+<button id="go">Continue to Spotify</button>
+<p id="note"></p>
+<small id="hint">If Spotify's page ever says "Something went wrong": reload it (F5) and press Agree again.</small>
+<script>
+var address = "{address}";
+var go = document.getElementById("go"), note = document.getElementById("note");
+// Called by the page the browser comes back to, with what it has to say.
+window.heard = function (text) {
+  document.querySelector("h1").textContent = text;
+  ["what", "go", "note", "hint"].forEach(function (id) { document.getElementById(id).style.display = "none"; });
+};
+go.onclick = function () {
+  go.disabled = true;
+  note.textContent = "Opening Spotify in a new tab.";
+  var first = window.open(address, "_blank");
+  // The browser did not let the tab open: on in this one, where the line below about F5 may be needed.
+  if (!first) { location.assign(address); return; }
+  var started = Date.now(), arrived = 0;
+  var timer = setInterval(function () {
+    if (!arrived) {
+      var there = false;
+      try { there = first.closed || first.location.href !== "about:blank"; } catch (error) { there = true; }
+      if (there || Date.now() - started > 15000) { arrived = Date.now(); }
+    } else if (Date.now() - arrived > 400) {
+      clearInterval(timer);
+      try { first.location.replace(address); } catch (error) {}
+      note.textContent = "Spotify is open in the other tab: press Agree there.";
+    }
+  }, 100);
+};
+</script></main></body></html>"##;
+
+/// What a request to the login's address is.
+#[derive(Debug, PartialEq)]
+enum Back {
+    Agreed(String),
+    /// A code for another try's question: of no use here, but the browser can be sent on.
+    FromAnEarlierTry,
+    /// The same, after it was sent on often enough.
+    StaleForGood,
+    Other,
+}
+
+const SENT_ON_MOST: u32 = 3;
+
+fn came_back(code: Option<String>, state: Option<&str>, wanted: &str, sent_on: u32) -> Back {
+    match code {
+        Some(code) if state == Some(wanted) => Back::Agreed(code),
+        Some(_) if sent_on < SENT_ON_MOST => Back::FromAnEarlierTry,
+        Some(_) => Back::StaleForGood,
+        None => Back::Other,
+    }
 }
 
 fn entry(item: &Value, by: &Value) -> Option<Entry> {
@@ -424,6 +527,16 @@ mod tests {
         assert_eq!(base64_url(b"a"), "YQ");
         assert_eq!(base64_url(b"ab"), "YWI");
         assert_eq!(percent("a b:/"), "a%20b%3A%2F");
+        // A tab of an earlier try comes back with another answer: sent on, but not for ever.
+        assert_eq!(came_back(Some("c".into()), Some("now"), "now", 0), Back::Agreed("c".into()));
+        assert_eq!(came_back(Some("c".into()), Some("before"), "now", 0), Back::FromAnEarlierTry);
+        assert_eq!(came_back(Some("c".into()), None, "now", SENT_ON_MOST), Back::StaleForGood);
+        assert_eq!(came_back(None, None, "now", 0), Back::Other);
+        // The first page carries the address once, in its script, and nothing of it can end the script.
+        let page = first_page("https://accounts.spotify.com/en/authorize?a=1&b=\"</script><x>");
+        assert!(page.contains("var address = \"https://accounts.spotify.com/en/authorize?a=1&b=%22%3C/script%3E%3Cx%3E\";"));
+        assert_eq!(page.matches("</script>").count(), 1);
+        assert!(page.contains("window.heard = ") && TELLS_THE_FIRST_PAGE.contains("window.opener.heard("));
     }
 
     #[test]

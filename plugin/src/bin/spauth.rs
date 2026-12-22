@@ -21,8 +21,10 @@ fn main() {
 }
 
 fn login(client_id: &str, file: &Path, minutes: u64) -> Result<(), String> {
-    println!("asking for: {}", webapi::SCOPES);
-    let user = webapi::login(client_id, file, std::time::Duration::from_secs(minutes * 60), |address| {
+    // SPAUTH_SCOPES asks for other things than the plugin does: to find out which of them Spotify refuses.
+    let scopes = std::env::var("SPAUTH_SCOPES").unwrap_or_else(|_| webapi::SCOPES.to_string());
+    println!("asking for: {scopes}");
+    let user = webapi::login_for(&scopes, client_id, file, std::time::Duration::from_secs(minutes * 60), |address| {
         println!("waiting for the agreement in the browser ({minutes} minutes at most)");
         if std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", address]).spawn().is_err() {
             println!("open this address yourself: {address}");
