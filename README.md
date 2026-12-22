@@ -27,12 +27,13 @@ which the game's Settings page leads you through.
 
 ## Install it with an AI agent
 
-Paste this to your AI coding agent, with your own folder in it:
+Paste this to your AI agent, with your own folder in it. It installs the ready-made download, so
+nothing has to be built and no Rust or Python is needed:
 
 ```
-Install the "Spotify for GTA VI" mod from https://github.com/MenfaMAN/gta-vi-spotify-radio on this PC:
-clone it, read AGENTS.md, and run python tools/setup.py --app "<the folder that has vodka.exe>" with the
-game closed. Then tell me what to do in the game to connect my Spotify account.
+Install the "Spotify for GTA VI" mod from https://github.com/MenfaMAN/gta-vi-spotify-radio on this PC: read AGENTS.md there
+and follow "Install from the release" for my game folder "<the folder that has vodka.exe>", with the game
+closed. Show me the disclaimer first, then tell me what to do in the game to connect my Spotify account.
 ```
 
 Or do it yourself: [Download](#download) is a zip to unpack, [Install](#install) builds it from the

@@ -10,9 +10,10 @@ loader, which the set-up script fetches.
 
 ## Before you start
 
-- Windows, Python 3.11 or later, [Rust](https://rustup.rs) (`cargo`), `git`.
-- The folder that has `vodka.exe`. Ask the person for it if you cannot find it; do not guess.
-- The game must be closed. The scripts refuse to change anything while `vodka.exe` runs.
+- Windows. The folder that has `vodka.exe`: ask the person for it if you cannot find it; do not guess.
+- The game must be closed: check that no `vodka.exe` runs, and change nothing while one does.
+- For "Install from the release" nothing else is needed. For "Build and install from the source":
+  Python 3.11 or later, [Rust](https://rustup.rs) (`cargo`) and `git`.
 
 ## Tell the person first
 
@@ -23,7 +24,31 @@ Before you install anything, show the person this and go on only when they say y
 > it may break Spotify's terms and the game's licence agreement, and Spotify could revoke your key or
 > act on your account. It is your decision and your responsibility. The full text is in DISCLAIMER.md.
 
-## Install
+## Install from the release
+
+The usual way: no build, a few files copied. Do the steps in order and stop at the first that fails.
+
+1. **The loader.** The folder that has `vodka.exe` must hold VISE (`xinput1_4.dll`, `vise_core.dll`,
+   `vise.ini`). If it does not, download
+   `https://github.com/letilav0/VISE/releases/download/v0.9.5/VISE-Runner-Bundle-0.9.5-windows-x64.zip`,
+   check that its SHA-256 is `d4295e512904354bd1932d01a71ea2cd91a9fd6718635e68794f2c75e584622e`
+   before unpacking anything, and install it as the README inside the bundle says. Keep a copy of any
+   `xinput1_4.dll` that was there before.
+2. **The mod.** Ask `https://api.github.com/repos/MenfaMAN/gta-vi-spotify-radio/releases/latest` for the newest release.
+   Download its one asset (`gta-vi-spotify-radio-<version>.zip`) and check the file's SHA-256 against
+   the asset's `digest` in that answer. Unpack it into the folder that has `vodka.exe`, so that the
+   plugin lies at `plugins\spotify_radio.asi` and its texts in `plugins\spotify_radio\`. The zip
+   holds no settings: unpacking a newer one over an older one is the update.
+3. **Two settings.** In `vise.ini`, under `[vise]`, have `enable_overlay = false` and
+   `frame_gen_compat = safe` (keep a copy of the file as it was). With the loader's overlay on, the
+   game's frame generation goes off; the mod needs no overlay.
+4. **Check.** `plugins\spotify_radio.asi` is there and is the size the zip said; no `vodka.exe` was
+   started by you. Then go on to "Connecting Spotify" below.
+
+To remove it: delete `plugins\spotify_radio.asi`, `plugins\spotify_radio.ini` and the folder
+`plugins\spotify_radio` (ask first whether their settings and login in that folder should go too).
+
+## Build and install from the source
 
 ```
 git clone https://github.com/MenfaMAN/gta-vi-spotify-radio
