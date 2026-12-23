@@ -124,6 +124,9 @@ Or do it yourself: [Install](#install) above is a zip to unpack, and
   What you set is kept between sessions.
 - **Made for the pad.** The left thumb holds the radio menu open, so everything else is on the right
   hand: triggers move, X picks, Y goes back. Keyboard keys exist for all of it.
+- **Light.** No browser is run beside the game. With your account connected, Spotify's own player
+  beside the game holds about 40 MB of memory (measured on one PC, playing in a car); with nothing
+  set up, the only extra is the Spotify app you have open anyway.
 - **Frame generation left alone.** Nothing is drawn over the game from outside. The panel is handed to
   the game as textures and drawn by the game's own UI pass, so DLSS frame generation and frame pacing
   keep running as before.
