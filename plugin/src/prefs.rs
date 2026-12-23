@@ -23,8 +23,11 @@ pub const REPEATS: [(&str, Option<(u64, u64)>); 3] = [("Off", None), ("Slow", So
 /// Whose words go on the game's subtitle line: the name, then whether a podcast's episodes and whether songs.
 /// Songs come second: their words are asked of a service outside (LRCLIB), so the listener switches them on.
 pub const WORDS: [(&str, bool, bool); 4] = [("Podcasts", true, false), ("Podcasts and songs", true, true), ("Songs", false, true), ("Off", false, false)];
+/// The panel kept open (LT and RT together) after the radio menu's button is let go, to be walked with the D-pad: not
+/// at all, for this many seconds without a press, or until it is closed.
+pub const STAYS: [(&str, Option<Option<u64>>); 5] = [("Off", None), ("10 s", Some(Some(10))), ("20 s", Some(Some(20))), ("40 s", Some(Some(40))), ("Until closed", Some(None))];
 /// The rows of the page that are settings, in order (the account's rows come before them).
-pub const ROWS: usize = 5;
+pub const ROWS: usize = 6;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Prefs {
@@ -34,6 +37,8 @@ pub struct Prefs {
     pub glass: usize,
     pub accent: usize,
     pub repeat: usize,
+    /// Which of `STAYS`.
+    pub stay: usize,
 }
 
 /// One row of the page: what it is called, what it is set to, and what it is for.
@@ -51,7 +56,7 @@ impl Prefs {
     pub fn first(subtitles: bool, gain: f32) -> Prefs {
         let boost = (0..BOOSTS.len()).min_by(|a, b| (BOOSTS[*a].1 - gain).abs().total_cmp(&(BOOSTS[*b].1 - gain).abs())).unwrap_or(0);
         // Songs' lyrics are off until asked for.
-        Prefs { words: if subtitles { 0 } else { WORDS.len() - 1 }, boost, glass: 2, accent: 0, repeat: 1 }
+        Prefs { words: if subtitles { 0 } else { WORDS.len() - 1 }, boost, glass: 2, accent: 0, repeat: 1, stay: 2 }
     }
 
     /// What the listener set, from `file`; what it does not say stays as in `first`.
@@ -70,6 +75,7 @@ impl Prefs {
                 "glass" => prefs.glass = among(&GLASS.map(|(name, _)| name)).unwrap_or(prefs.glass),
                 "accent" => prefs.accent = among(&ACCENTS.map(|(name, _)| name)).unwrap_or(prefs.accent),
                 "repeat" => prefs.repeat = among(&REPEATS.map(|(name, _)| name)).unwrap_or(prefs.repeat),
+                "stay" => prefs.stay = among(&STAYS.map(|(name, _)| name)).unwrap_or(prefs.stay),
                 _ => {}
             }
         }
@@ -78,12 +84,13 @@ impl Prefs {
 
     pub fn save(&self, file: &Path) -> bool {
         let text = format!(
-            "subtitles = {}\nboost = {}\nglass = {}\naccent = {}\nrepeat = {}\n",
+            "subtitles = {}\nboost = {}\nglass = {}\naccent = {}\nrepeat = {}\nstay = {}\n",
             WORDS[self.words].0,
             BOOSTS[self.boost].0,
             GLASS[self.glass].0,
             ACCENTS[self.accent].0,
-            REPEATS[self.repeat].0
+            REPEATS[self.repeat].0,
+            STAYS[self.stay].0
         );
         std::fs::write(file, text).is_ok()
     }
@@ -95,7 +102,8 @@ impl Prefs {
             row("Volume boost", BOOSTS[self.boost].0, "Spotify plays quieter than the game's own stations: this makes up for it."),
             row("Panel", GLASS[self.glass].0, "How much of the game shows through this panel."),
             Row { title: "Colour", value: ACCENTS[self.accent].0, about: "The colour of what is chosen, playing or switched on.", colours: true },
-            row("Held trigger", REPEATS[self.repeat].0, "Whether a trigger kept down walks on through the library, and how fast."),
+            row("Held trigger", REPEATS[self.repeat].0, "Whether a trigger kept down walks on through the library, and how fast. It speeds up after a second."),
+            row("Stay open", STAYS[self.stay].0, "LT and RT together keep this panel up with the D-pad let go, to move in it with the D-pad: how long without a press."),
         ]
     }
 
@@ -107,6 +115,7 @@ impl Prefs {
             2 => self.glass = (self.glass + 1) % GLASS.len(),
             3 => self.accent = (self.accent + 1) % ACCENTS.len(),
             4 => self.repeat = (self.repeat + 1) % REPEATS.len(),
+            5 => self.stay = (self.stay + 1) % STAYS.len(),
             _ => return None,
         }
         let rows = self.rows();
@@ -138,6 +147,11 @@ impl Prefs {
     pub fn repeat(&self) -> Option<(u64, u64)> {
         REPEATS[self.repeat].1
     }
+
+    /// Whether the panel can be kept open (None: no), and for how many seconds without a press (None: until closed).
+    pub fn stay(&self) -> Option<Option<u64>> {
+        STAYS[self.stay].1
+    }
 }
 
 #[cfg(test)]
@@ -147,7 +161,8 @@ mod tests {
     #[test]
     fn what_was_set_is_kept_and_read_back_and_a_spoilt_file_changes_nothing() {
         let first = Prefs::first(true, 3.0);
-        assert_eq!(first, Prefs { words: 0, boost: 1, glass: 2, accent: 0, repeat: 1 });
+        assert_eq!(first, Prefs { words: 0, boost: 1, glass: 2, accent: 0, repeat: 1, stay: 2 });
+        assert_eq!((first.stay(), Prefs { stay: 0, ..first }.stay(), Prefs { stay: 4, ..first }.stay()), (Some(Some(20)), None, Some(None)));
         assert!(first.episodes() && !first.songs());
         let off = Prefs::first(false, 3.0);
         assert!(!off.episodes() && !off.songs());
@@ -160,7 +175,7 @@ mod tests {
             assert!(prefs.step(row).is_some());
         }
         assert_eq!(prefs.step(ROWS), None);
-        assert_eq!(prefs, Prefs { words: 1, boost: 2, glass: 3, accent: 1, repeat: 2 });
+        assert_eq!(prefs, Prefs { words: 1, boost: 2, glass: 3, accent: 1, repeat: 2, stay: 3 });
         assert!(prefs.episodes() && prefs.songs());
         assert!(prefs.save(&file));
         assert_eq!(Prefs::load(&file, first), prefs);

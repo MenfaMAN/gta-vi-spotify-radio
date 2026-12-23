@@ -110,11 +110,25 @@ Or do it yourself: [Install](#install) above is a zip to unpack, and
 - **Shuffle, repeat, the queue and your devices.** Three chips above the cover flip shuffle and repeat
   and open the devices of your account, to move the music to another one and back to the car. What
   comes next is shown under what is playing, and a held `X` on a song adds it to the queue.
-- **A Spotify app on the game's phone (an early look, off as it comes).** A tile on the phone's home
-  screen opens a page on its glass with what plays and your Home, in the car and on foot. The tile
-  is added through VISE: no changed runner. Switch it on with `phone = yes` in
-  `plugins\spotify_radio.ini`. Known for now: the page does not yet stay exactly on the glass while
-  the phone moves, and it was tried with the keyboard only.
+- **A Spotify app on the game's phone (off as it comes).** A tile on the phone's home screen opens
+  the app inside the phone's own screen, in the car and on foot: the game itself draws the page on
+  the glass, lit and slanted as the phone is held and behind the thumb. It is laid out as a music
+  app on a phone is: a bar at the foot with Home, Search and Your Library, a small bar of what
+  plays that opens its own page (cover, progress, shuffle, previous, pause, next, repeat, the
+  devices of your account, what comes next), a keyboard on the glass for Search. The D-pad moves,
+  A takes, B goes back level by level and out to the home screen, where the highlight is on the
+  Spotify tile again. While the app is open the home screen's tiles, its Reminders box and the name
+  under the tiles are taken away, and the game's list of prompts says SELECT and BACK, as it does
+  in the phone's own apps, in place of the home screen's three; all of it is put back when you
+  leave. The tile is added through VISE: no changed runner. Switch it on with
+  `phone = yes` in `plugins\spotify_radio.ini`. Known: the phone's line of time and weather stays
+  at the top of the glass, as a phone's status bar does (the game draws it itself and nothing was
+  found that takes it away); after B the highlight is seen to step from the first tile to the
+  Spotify tile for about half a second; raised while one of the game's own notices is up (seen
+  right after loading), the phone opens that notice's app and has no home screen: put it away and
+  raise it again; and it was tried with the keyboard only, not with a controller. On a game build
+  the plugin does not know (`phone_inside = no` does the same) the page is laid over the picture
+  where the phone is instead, and is not drawn while the phone cannot be found.
 - **Podcasts, with what you have heard.** Your saved shows and their episodes, newest first, each with
   its length and how far you got.
 - **Lyrics for songs.** The words of the song that plays, line by line in time with it, on the
@@ -133,10 +147,14 @@ Or do it yourself: [Install](#install) above is a zip to unpack, and
   how much of the game shows through the panel, its colour, and whether a held trigger keeps moving.
   What you set is kept between sessions.
 - **Made for the pad.** The left thumb holds the radio menu open, so everything else is on the right
-  hand: triggers move, X picks, Y goes back. Keyboard keys exist for all of it.
-- **Light.** No browser is run beside the game. With your account connected, Spotify's own player
-  beside the game holds about 40 MB of memory (measured on one PC, playing in a car); with nothing
-  set up, the only extra is the Spotify app you have open anyway.
+  hand: triggers move, X picks, Y goes back. Or pull both triggers once and let go: the panel stays, and
+  the D-pad moves in it in four directions, A picks, B goes back. Keyboard keys exist for all of it.
+- **Light.** No browser is run beside the game. Inside the game the plugin holds 3 to 4 MB of memory
+  before its panel is first opened, 8 to 15 MB while the panel is open and 4 to 6 MB once it is closed
+  again, and it leaves no pictures with the game while none is shown, beyond a few hundred bytes and
+  the phone app's small icon. With your account connected, Spotify's own player beside the game holds
+  30 to 41 MB; with nothing set up, the only extra is the Spotify app you have open anyway. All of it
+  measured on one PC: see [Memory](#memory).
 - **Frame generation left alone.** Nothing is drawn over the game from outside. The panel is handed to
   the game as textures and drawn by the game's own UI pass, so DLSS frame generation and frame pacing
   keep running as before.
@@ -154,6 +172,43 @@ Or do it yourself: [Install](#install) above is a zip to unpack, and
 
 ![Podcast subtitles on the game's own subtitle line](docs/media/subtitles.jpg)
 
+## Memory
+
+Measured inside the running game on one PC (game build 1.0.2.1, VODKA 0.9.1, 23 December 2026), with an
+account connected, Spotify's own player as the sound and the phone app switched on. The plugin counts
+its own memory and writes it to `vise.log` (the lines that start with `memory`). How it counts, what is
+not in the figures and which figure was read in which launch is in [MEMORY.md](MEMORY.md).
+
+| When | RAM the plugin holds inside the game | Pictures the plugin has given the game (VRAM) |
+| --- | --- | --- |
+| Loaded, the radio on another station | 4.0 MB | 0.14 MB: the phone app's icon |
+| Tuned in, panel not opened yet | 4.1 MB | 0.14 MB |
+| Panel open on Home | 11 to 12 MB | 4.8 MB; up to 13.8 MB for a moment while covers arrive |
+| Panel open, after playlists, podcasts, albums and a search | 15 MB (20.5 MB at the most, for a moment) | 4.8 MB; up to 13.8 MB while pages change quickly |
+| Panel closed for 8 seconds | 5.7 MB | 0.14 MB, of which the panel's own pictures are 256 bytes |
+| Phone app open | 8 to 10 MB | 4.2 MB: the page twice (a changed page is shown as the other picture) and the icon |
+| Phone put away for 8 seconds | 5 to 6 MB | 0.14 MB |
+| **As the mod comes** (phone app off, no account connected, the Spotify app as the sound): driving, panel closed | 2.8 MB | none |
+| As the mod comes: panel open on Home | 8.3 MB | 4.6 MB |
+| As the mod comes: panel closed for 8 seconds | 3.7 MB | 256 bytes |
+
+- **RAM** is every byte the plugin's own code holds in the game. Not in it: the plugin's file itself
+  (4.1 MB), its 12 threads (0.2 MB of stack in use) and what Windows' own parts use when the plugin
+  calls them.
+- **VRAM** is counted as the pixels the plugin hands to the game: the panel is pictures the game draws,
+  so it costs video memory while it is shown and next to none while it is not. With the phone app off,
+  as it comes, the icon is not there and a closed panel leaves 256 bytes (the last three rows: read in
+  the game with the release file itself, under Vice Mods VI's app). What the game does with video memory it no longer needs cannot be seen from the
+  plugin; Windows' own counter did not show it handed back within ten seconds.
+- **Opening the panel** after it was closed for more than 8 seconds paints it again: 10 to 16 ms, less
+  than half of one frame at 30 frames a second. Frame generation kept running.
+- **Beside the game**, with your account connected: Spotify's own player, 30 MB of private memory as
+  Windows counts it in these launches (41 MB on an earlier day, playing in a car). With nothing set up
+  there is no such player: the sound is the Spotify app you have open, whose memory is its own, and a
+  helper of 2 MB runs beside the game (read on an earlier day).
+- The figures are from launches of this version's own build on the evening of 23 December 2026: one
+  for the panel's rows, three more for the phone's.
+
 ## Controls
 
 All of this is while the radio menu is held open on the station (D-pad Left).
@@ -166,10 +221,30 @@ All of this is while the radio menu is held open on the station (D-pad Left).
 | hold `X` on a song | | Add it to the queue |
 | hold `X` + `LT` `RT` | `PageUp` `PageDown` | Previous / next track |
 | hold `Y` + `LT` `RT` | `[` `]` | Volume |
+| hold `Y` | | Leap to the next row or shelf, and on again while it is held |
+| `LT` + `RT` together | `Delete` | Keep the panel open: let go of D-pad Left, see below |
 
 Each time the menu opens the highlight is on the now-playing card, so a quick `X` always pauses.
 `LT` from there walks into the chips above the cover (Devices, Repeat, Shuffle); `X` flips the one you
 are on, or opens the devices.
+
+**The panel kept open.** Walking a library with the triggers in one line is slow. Pull `LT` and `RT`
+together while the menu is held open (keyboard: `Delete`) and let go of everything: the game's radio menu
+closes and the panel stays. Then:
+
+| Pad | Keyboard | Does |
+| --- | --- | --- |
+| D-pad | arrows | Move up, down, left, right (hold to keep moving). Above the first row is the row of kinds: left and right change the kind there |
+| `A` | `Enter` | Open or play what is highlighted; on the now-playing card: pause |
+| `B` | `Backspace` | Back; with nothing left to go back from: close the panel |
+| hold `A` + D-pad left / right | `PageUp` `PageDown` | Previous / next track |
+| hold `B` + D-pad up / down | `[` `]` | Volume |
+| hold `A` on a song | | Add it to the queue |
+
+The D-pad, `A` and `B` are kept from the game meanwhile; the triggers, the sticks and the other buttons
+are not, so the car is driven on. The panel also closes when you tune away, leave the car or open the
+pause menu, and by itself after a while without a press: Settings, "Stay open" (Off, 10 s, 20 s, 40 s,
+Until closed). Tried in the game with the keyboard's keys; on a pad it waits for its first try.
 
 With the menu closed the keyboard still works while the station is on: `P` pauses, `,` `.` move ten
 seconds, and `End` tunes the car you sit in to the station without the menu. Every key can be changed in

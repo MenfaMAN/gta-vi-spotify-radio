@@ -1,6 +1,7 @@
 use std::ffi::{CString, c_char, c_void};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Instant;
 
 use super::memory::function;
 use crate::vicehook;
@@ -32,6 +33,8 @@ static SET: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 static SAID: AtomicBool = AtomicBool::new(false);
 static MISSED: AtomicBool = AtomicBool::new(false);
 static PICTURE_MISSED: AtomicBool = AtomicBool::new(false);
+/// Microseconds spent handing pictures to the game since the plugin started.
+static GIVEN_MICROS: AtomicU64 = AtomicU64::new(0);
 
 pub fn set_text(hash: u32, text: &str) -> bool {
     let Some(game_ui) = game_ui() else {
@@ -61,17 +64,36 @@ pub fn set_text(hash: u32, text: &str) -> bool {
 /// its key. On the game's script thread only.
 pub fn picture(name: &str, width: u32, height: u32, pixels: &[u8]) -> Option<u64> {
     let game_ui = game_ui().filter(|game_ui| game_ui.picture != 0)?;
-    let name = CString::new(name).ok()?;
+    let text = CString::new(name).ok()?;
     let set: PictureRgba = function(game_ui.picture);
     let mut key = 0u64;
-    let status = set(game_ui.ctx, name.as_ptr(), width, height, pixels.as_ptr(), pixels.len(), &mut key);
+    let started = Instant::now();
+    let status = set(game_ui.ctx, text.as_ptr(), width, height, pixels.as_ptr(), pixels.len(), &mut key);
+    GIVEN_MICROS.fetch_add(started.elapsed().as_micros() as u64, Ordering::Relaxed);
     if status != OK {
         if !PICTURE_MISSED.swap(true, Ordering::SeqCst) {
             vicehook::log(&format!("VISE did not take a picture of {width} x {height} (status {status})"));
         }
         return None;
     }
+    // What the game holds for us, as far as the plugin can see it: this many pixels under this name.
+    crate::mem::texture(name, width, height);
     Some(key)
+}
+
+/// Microseconds spent handing pictures to the game since the plugin started.
+pub fn given_micros() -> u64 {
+    GIVEN_MICROS.load(Ordering::Relaxed)
+}
+
+/// Gives the game a picture of a few pixels in the place of every large one it holds under `name` (or
+/// under `name_2`, `name_3`): there is no call to take a picture back, and one given again under its
+/// name replaces it. Only for pictures nothing was drawn from for several frames. On the game's script
+/// thread only. Gives how many were made small.
+pub fn rest(name: &str) -> usize {
+    const SIDE: u32 = crate::mem::SMALL;
+    const NOTHING: [u8; (SIDE * SIDE * 4) as usize] = [0; (SIDE * SIDE * 4) as usize];
+    crate::mem::textures_of(name).iter().filter(|held| picture(held, SIDE, SIDE, &NOTHING).is_some()).count()
 }
 
 pub fn clear_texts() {

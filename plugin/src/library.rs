@@ -214,7 +214,13 @@ impl Library {
     }
 
     pub(crate) fn set(&self, source: &Source, listing: Listing) {
-        self.lists().insert(source.clone(), Arc::new(listing));
+        let mut lists = self.lists();
+        lists.insert(source.clone(), Arc::new(listing));
+        // What the lists hold of the heap, about: each row's fields and its texts.
+        let rows = lists.values().flat_map(|listing| &listing.rows);
+        let bytes = rows.clone().map(|row| size_of::<Entry>() + row.title.len() + row.by.len() + row.uri.len() + row.image.len() + row.thumb.len()).sum();
+        crate::mem::hold(crate::mem::Holder::Library, bytes, rows.count());
+        drop(lists);
         self.version.fetch_add(1, Ordering::Relaxed);
     }
 

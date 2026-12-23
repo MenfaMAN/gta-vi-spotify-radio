@@ -18,6 +18,9 @@ pub enum Asked {
     /// `PAD_X` or `PAD_Y` kept down this long without a trigger: only where a long press was asked for
     /// (`long`). It is no tap when let go.
     Hold(u32),
+    /// LT and RT pulled together, in either order, with no button held: only where that was asked for
+    /// (`both`). Neither counts as a trigger alone then.
+    Both,
 }
 
 #[derive(Default)]
@@ -30,11 +33,13 @@ pub struct Chord {
     held_at: Option<Instant>,
     /// How long a button is kept down to count as a long press; None: there is none, as it always was.
     pub long: Option<Duration>,
+    /// The two triggers pulled together are a press of their own; else each counts alone, as it always did.
+    pub both: bool,
 }
 
 impl Chord {
     pub fn clear(&mut self) {
-        *self = Chord { long: self.long, ..Chord::default() };
+        *self = Chord { long: self.long, both: self.both, ..Chord::default() };
     }
 
     /// This frame's presses of the keyboard. With `debug`, the keyboard keys VODKA binds to the buttons
@@ -66,8 +71,14 @@ impl Chord {
                 },
                 key @ (keys::PAD_LT | keys::PAD_RT) => {
                     let up = key == keys::PAD_RT;
-                    if let Some((before, _)) = self.waiting.take() {
-                        asked.push(Asked::Trigger { with: None, up: before });
+                    match self.waiting.take() {
+                        // The other trigger of a moment ago: the two were pulled together.
+                        Some((before, _)) if self.both && before != up => {
+                            asked.push(Asked::Both);
+                            continue;
+                        }
+                        Some((before, _)) => asked.push(Asked::Trigger { with: None, up: before }),
+                        None => {}
                     }
                     match self.held {
                         Some((button, _)) => {
@@ -165,6 +176,35 @@ mod tests {
         assert_eq!(plain.update(&[PAD_Y], |key| key == PAD_Y, start), []);
         assert_eq!(plain.update(&[], |key| key == PAD_Y, start + 3 * long), []);
         assert_eq!(plain.update(&[], |_| false, start + 4 * long), [Asked::Tap(PAD_Y)]);
+    }
+
+    #[test]
+    fn both_triggers_together_are_a_press_of_their_own_where_asked_for_whichever_lands_first() {
+        let (mut chord, start) = (Chord { both: true, ..Chord::default() }, Instant::now());
+        // In the same frame, and a few frames apart, either one first.
+        assert_eq!(chord.update(&[PAD_LT, PAD_RT], |_| false, start), [Asked::Both]);
+        assert_eq!(chord.update(&[], |_| false, start + TOGETHER), []);
+        assert_eq!(chord.update(&[PAD_RT], |_| false, start + 20 * FRAME), []);
+        assert_eq!(chord.update(&[PAD_LT], |_| false, start + 23 * FRAME), [Asked::Both]);
+        assert_eq!(chord.update(&[], |_| false, start + 40 * FRAME), []);
+        // The same trigger twice is two steps, and one long after the other is each alone.
+        assert_eq!(chord.update(&[PAD_RT], |_| false, start + 50 * FRAME), []);
+        assert_eq!(chord.update(&[PAD_RT], |_| false, start + 52 * FRAME), [Asked::Trigger { with: None, up: true }]);
+        assert_eq!(chord.update(&[], |_| false, start + 52 * FRAME + TOGETHER), [Asked::Trigger { with: None, up: true }]);
+        assert_eq!(chord.update(&[PAD_LT], |_| false, start + 80 * FRAME), []);
+        assert_eq!(chord.update(&[], |_| false, start + 80 * FRAME + TOGETHER), [Asked::Trigger { with: None, up: false }]);
+        assert_eq!(chord.update(&[PAD_RT], |_| false, start + 100 * FRAME), []);
+        assert_eq!(chord.update(&[], |_| false, start + 100 * FRAME + TOGETHER), [Asked::Trigger { with: None, up: true }]);
+        // With a button held the triggers go with the button, as ever.
+        assert_eq!(chord.update(&[PAD_X], |key| key == PAD_X, start + 120 * FRAME), []);
+        assert_eq!(chord.update(&[PAD_LT, PAD_RT], |key| key == PAD_X, start + 121 * FRAME), [Asked::Trigger { with: Some(PAD_X), up: false }, Asked::Trigger { with: Some(PAD_X), up: true }]);
+        assert_eq!(chord.update(&[], |_| false, start + 125 * FRAME), []);
+        // Cleared, it still knows; and where it was not asked for the two are a step each.
+        chord.clear();
+        assert!(chord.both);
+        let mut plain = Chord::default();
+        assert_eq!(plain.update(&[PAD_LT, PAD_RT], |_| false, start), [Asked::Trigger { with: None, up: false }]);
+        assert_eq!(plain.update(&[], |_| false, start + TOGETHER), [Asked::Trigger { with: None, up: true }]);
     }
 
     #[test]

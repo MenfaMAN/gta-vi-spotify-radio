@@ -1,6 +1,6 @@
 [package]
 name = "spotify_radio"
-version = "0.3.1"
+version = "0.4.0"
 edition = "2024"
 license = "AGPL-3.0-only"
 authors = ["mat.nikola", "the authors of ViceRadio"]
@@ -44,6 +44,14 @@ path = "src/bin/findcheck.rs"
 name = "playcheck"
 path = "src/bin/playcheck.rs"
 
+[[bin]]
+name = "appshot"
+path = "src/bin/appshot.rs"
+
+[[bin]]
+name = "memcheck"
+path = "src/bin/memcheck.rs"
+
 [dependencies]
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 flate2 = "1"
@@ -52,6 +60,8 @@ ureq = { version = "3", default-features = false, features = ["native-tls"] }
 sha2 = "0.10"
 getrandom = "0.3"
 fontdue = "0.9"
+# The reader fontdue itself reads fonts with: asked which shape a letter has, to read a font in part.
+ttf-parser = "0.25"
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 wasapi = "0.28"
 windows = { version = "0.62", features = [

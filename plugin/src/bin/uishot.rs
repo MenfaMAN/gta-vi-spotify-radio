@@ -9,6 +9,8 @@
 //!                                                    up: the Spotify app on the PC is the sound
 //!   uishot lite <covers folder> <backdrop.png> <out folder> real   the same, with what the Spotify app
 //!                                                    on this PC plays right now and its own cover
+//!   uishot demo <covers folder> <backdrop.png> <out folder> nav     the panel kept open and walked with
+//!                                                    the D-pad: its foot, and a walk in four directions
 //!   uishot player <covers folder> <backdrop.png> <out folder>    the player's side: shuffle and repeat,
 //!                                                    what comes next, the devices, in every state
 //!   uishot player <covers folder> <backdrop.png> <out folder> <login file>   the same pages with what
@@ -149,6 +151,51 @@ fn main() {
     let pad = Hints::pad();
     let keyboard = Hints { moves: [",".into(), ".".into()], take: "P".into(), back: "F8".into(), hold: Default::default(), track: ["PgUp".into(), "PgDn".into()], volume: ["[".into(), "]".into()], said: String::new() };
 
+    if args.get(5).is_some_and(|word| word == "nav") {
+        // The panel kept open and walked with the D-pad: the offer at the foot, then a walk in four directions.
+        use spotify_radio::grid::Way::{Down, Left, Right, Up};
+        use spotify_radio::grid::{self, Way};
+        use spotify_radio::stay::Foot;
+        let open = |pad: bool| Foot::Open { pad, lasts: Some(20) };
+        let walk = |browser: &mut Browser, ways: &[Way]| {
+            for way in ways {
+                grid::step(browser, *way, &library);
+            }
+            println!("on {:?}", grid::stop(browser, &library));
+        };
+        let mut shoot = |name: &str, browser: &Browser, hints: &Hints, foot: Foot| {
+            screen.stay = foot;
+            let sprites = settle(&mut screen, &|screen| screen.panel(browser, &library, &playing, hints, &connected, Look::of(&prefs)));
+            save(name, &screen, &sprites);
+        };
+        let mut browser = Browser::on(spotify_radio::browse::HOME, connected.len());
+        browser.rest(&library);
+        shoot("n01-menu-held-the-offer", &browser, &pad, Foot::Offer { pad: true, key: "LT + RT".into() });
+        shoot("n02-menu-held-the-offer-keyboard", &browser, &keyboard, Foot::Offer { pad: false, key: "Insert".into() });
+        shoot("n03-stays-open", &browser, &pad, open(true));
+        walk(&mut browser, &[Right, Down, Down, Right, Right]);
+        shoot("n04-home-on-a-shelf", &browser, &pad, open(true));
+        walk(&mut browser, &[Down, Down]);
+        shoot("n05-home-further-down", &browser, &pad, open(true));
+        walk(&mut browser, &[Up, Up, Up, Up, Up, Up]);
+        shoot("n06-on-the-kinds", &browser, &pad, open(true));
+        walk(&mut browser, &[Right, Down, Right, Right, Down]);
+        shoot("n07-playlists", &browser, &pad, open(true));
+        grid::press(&mut browser, Key::Take, &library);
+        walk(&mut browser, &[Down, Down, Down, Down]);
+        shoot("n08-on-a-song", &browser, &pad, open(true));
+        shoot("n09-on-a-song-keyboard", &browser, &keyboard, open(false));
+        walk(&mut browser, &[Left, Up, Right]);
+        shoot("n10-on-a-chip-until-closed", &browser, &pad, Foot::Open { pad: true, lasts: None });
+        let mut search = Browser::on(spotify_radio::browse::SEARCH, connected.len());
+        walk(&mut search, &[Right, Right, Right, Right]);
+        shoot("n11-search-strip", &search, &pad, open(true));
+        let mut settings = Browser::on(spotify_radio::browse::SETTINGS, connected.len());
+        walk(&mut settings, &[Right, Down, Down, Down, Down, Down, Down, Down]);
+        shoot("n12-settings-stay-open-row", &settings, &pad, open(true));
+        STOP.store(true, Ordering::SeqCst);
+        return;
+    }
     if let Some(words) = args.get(5).and_then(|word| word.strip_prefix("search")) {
         // The search, state by state, and the liked songs: `search` alone looks for "the", `search:<words>` for those.
         use spotify_radio::browse::{PLAYLISTS, SEARCH};

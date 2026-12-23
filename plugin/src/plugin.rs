@@ -114,6 +114,7 @@ extern "C" fn run() {
         return;
     }
     let (config, unknown) = Config::load(&folder::plugin().join(config::FILE));
+    let unknown = crate::mem::take(unknown);
     for line in unknown {
         vicehook::log(&format!("{}: cannot read \"{line}\"", config::FILE));
     }
@@ -185,6 +186,8 @@ extern "C" fn run() {
         let prefs = Prefs::load(&prefs_file, Prefs::first(subtitles, config.spotify_gain));
         Car::new(spotify_hash, sound, library, covers, larp::subtitle::available(), config.demo, connect, prefs, prefs_file)
     });
+    // What the plugin holds as it starts: the lists and the player are still coming.
+    crate::mem::started();
     let mut keyboard = Keyboard::default();
     let mut menu = Menu::default();
     let mut kept = Kept::default();
@@ -193,7 +196,11 @@ extern "C" fn run() {
         FRAME_AT.store(since_start(), Ordering::Relaxed);
         TURN_AT.store(micros(), Ordering::Relaxed);
         keyboard.update();
-        let (open, said) = menu.open(keyboard.is_down(keys::LEFT), larp::action::radio, Instant::now());
+        // While the panel stays open by itself, or the app on the phone is open, the d-pad's Left is theirs:
+        // no hold of the radio menu's button.
+        let staying = car.as_ref().is_some_and(Car::staying);
+        let on_phone = car.as_ref().is_some_and(Car::on_the_phone);
+        let (open, said) = menu.open(keyboard.is_down(keys::LEFT) && !staying && !on_phone, larp::action::radio, Instant::now());
         // With the app on the phone open, the d-pad is the app's and no radio menu is open.
         keyboard.set_menu(open && !car.as_ref().is_some_and(Car::on_the_phone));
         if let Some(said) = said {
@@ -209,6 +216,10 @@ extern "C" fn run() {
         if let Some(car) = &mut car {
             car.frame(&keyboard, &config);
         }
+    }
+    // The plugin is going while the game runs on: an app open on the phone gives the home screen back.
+    if let Some(car) = &mut car {
+        car.leave_phone();
     }
 }
 

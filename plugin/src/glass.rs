@@ -16,6 +16,12 @@ use crate::screen::{self, Layer, Look, Sprite};
 use crate::soloist::{App, Now};
 use crate::webapi::Entry;
 
+/// The newer page (a bar at the foot, what plays above it, the sections' pages), painted for `app`.
+#[path = "app_view.rs"]
+pub mod app_view;
+#[path = "glass_rest.rs"]
+mod rest;
+
 /// The page as it is painted; the game stretches it over the glass.
 pub const PAGE: [u32; 2] = [540, 920];
 const W: i32 = PAGE[0] as i32;
@@ -143,6 +149,37 @@ impl Quad {
     }
 }
 
+impl Quad {
+    /// As `lay`, for a part that is long and thin (a line along the page, a side of the border): one sprite
+    /// from the line's one end on the glass to its other, turned so that its long sides run as the line
+    /// does. A straight line on the page is a straight line on the glass however it is held, so the sprite
+    /// lies exactly along it; its short ends lean a little wrongly, which does not show on something thin.
+    pub fn lay_line(&self, [x, y, w, h]: [f32; 4]) -> ([f32; 2], [f32; 2], f32) {
+        let (page_w, page_h) = (PAGE[0] as f32, PAGE[1] as f32);
+        let wide = w >= h;
+        let (from, to) = if wide { ([x / page_w, (y + h / 2.0) / page_h], [(x + w) / page_w, (y + h / 2.0) / page_h]) } else { ([(x + w / 2.0) / page_w, y / page_h], [(x + w / 2.0) / page_w, (y + h) / page_h]) };
+        let (start, end) = (self.at(from[0], from[1]), self.at(to[0], to[1]));
+        let (run, middle) = ([end[0] - start[0], end[1] - start[1]], [(start[0] + end[0]) / 2.0, (start[1] + end[1]) / 2.0]);
+        let long = run[0].hypot(run[1]);
+        // As thick as the glass's band is at the line's middle, measured straight across the line.
+        let (um, vm) = ((from[0] + to[0]) / 2.0, (from[1] + to[1]) / 2.0);
+        let (one, other) = if wide { (self.at(um, vm - h / page_h / 2.0), self.at(um, vm + h / page_h / 2.0)) } else { (self.at(um - w / page_w / 2.0, vm), self.at(um + w / page_w / 2.0, vm)) };
+        let thick = if long > 0.0 { (run[0] * (other[1] - one[1]) - run[1] * (other[0] - one[0])).abs() / long } else { 0.0 };
+        let centre = [middle[0] / self.shape, middle[1]];
+        if wide {
+            let turn = (if run[0].abs() < 1e-6 { 0.0 } else { run[1] / run[0] } * self.shape).atan();
+            let (sin, cos) = turn.sin_cos();
+            let along = (self.shape * cos).hypot(sin);
+            (centre, [long / along, thick * along / self.shape], -turn)
+        } else {
+            let turn = (if run[1].abs() < 1e-6 { 0.0 } else { -run[0] / run[1] } / self.shape).atan();
+            let (sin, cos) = turn.sin_cos();
+            let along = (self.shape * sin).hypot(cos);
+            (centre, [thick * along / self.shape, long / along], -turn)
+        }
+    }
+}
+
 /// A sprite as the game is to draw it: its middle and size (parts of the screen), its turn, its tint and
 /// the part of its layer's picture.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -164,6 +201,9 @@ const CELL: [f32; 2] = [27.0, 154.0];
 const LAP: f32 = 3.0;
 /// A piece laid over the page that is no wider than this is drawn whole.
 const WHOLE: f32 = 130.0;
+/// A piece no thicker than this (a line, a side of the border) is drawn whole along its length: one
+/// sprite lies exactly along a line of the glass, where parts side by side would show a step each.
+const THIN: f32 = 10.0;
 
 /// The sprites of a page as the game draws them on the glass. A sprite is a rectangle, the glass seen at
 /// a slant is not: whatever is wider or taller than a part is cut into parts, each laid where its part of
@@ -174,6 +214,12 @@ pub fn laid(sprites: &[Sprite], quad: &Quad) -> Vec<Drawn> {
     for sprite in sprites {
         let [x, y, w, h] = sprite.area;
         // A small piece (a button's ring, a digit) stays whole: cut, its thin lines would show a step at each cut.
+        let thin = sprite.layer == PIECES_LAYER && w.min(h) <= THIN && w.max(h) > WHOLE;
+        if thin {
+            let (centre, size, heading) = quad.lay_line(sprite.area);
+            drawn.push(Drawn { layer: sprite.layer, centre, size, heading, color: sprite.color, part: sprite.part });
+            continue;
+        }
         let cut = w > 0.0 && h > 0.0 && (sprite.layer != PIECES_LAYER || w > WHOLE);
         let lap = if sprite.layer == PIECES_LAYER { 0.0 } else { LAP };
         let (columns, rows) = if cut { ((w / CELL[0]).ceil().max(1.0) as usize, (h / CELL[1]).ceil().max(1.0) as usize) } else { (1, 1) };
@@ -265,6 +311,8 @@ pub enum Did {
     Skip(bool),
     /// Back with nothing open: the app is left.
     Leave,
+    /// The song or episode is to play after what plays: the button that takes was kept down on it.
+    Queue(Entry),
 }
 
 /// A row of a tab: a title over a part of Home, or something to open.
@@ -478,6 +526,18 @@ const LONG_RING: [f32; 4] = [120.0, 160.0, 158.0, 54.0];
 const DIGITS_AT: [f32; 2] = [120.0, 120.0];
 const DIGIT: [f32; 2] = [13.0, 30.0];
 const DIGIT_LETTERS: &str = "0123456789:";
+/// The dark border a display has along its edge, drawn around the page: it reaches `RIM_OUT` over the
+/// page's edge (onto the glass's own border, soft there) and `RIM - RIM_OUT` into the page. The page's own
+/// edge, which is laid in parts and steps a little from part to part, lies under it.
+const RIM: f32 = 9.0;
+const RIM_OUT: f32 = 2.0;
+const RIM_FEATHER: f32 = 2.5;
+const RIM_COLOR: Color = [7, 7, 9, 255];
+/// Its pieces in the picture: a length of each side (top, foot, left, right) and the four corners (top
+/// left, top right, foot right, foot left), each `CORNER + RIM_OUT` square.
+const RIM_LONG: f32 = 64.0;
+const RIM_SIDES: [[f32; 2]; 4] = [[296.0, 120.0], [296.0, 134.0], [296.0, 150.0], [312.0, 150.0]];
+const RIM_CORNERS: [[f32; 2]; 4] = [[330.0, 150.0], [372.0, 150.0], [414.0, 150.0], [456.0, 150.0]];
 
 const COVERS_EVERY: Duration = Duration::from_millis(250);
 
@@ -539,6 +599,27 @@ impl Glass {
             *version += 1;
         }
         vec![whole(CARD_LAYER)]
+    }
+
+    /// Debug: a picture of the size the phone's wallpapers have, with bands of colour and `label` on it.
+    pub fn wall(&self, label: &str) -> Canvas {
+        let mut canvas = Canvas::new(512, 1024);
+        for (band, colour) in [[200, 30, 30, 255], [30, 160, 60, 255], [40, 70, 200, 255], [200, 180, 30, 255]].into_iter().enumerate() {
+            canvas.fill([0, band as i32 * 256, 512, 256], colour);
+        }
+        canvas.fill([0, 0, 512, 8], [255, 0, 255, 255]);
+        canvas.fill([0, 1016, 512, 8], [255, 0, 255, 255]);
+        canvas.fill([0, 0, 8, 1024], [255, 0, 255, 255]);
+        canvas.fill([504, 0, 8, 1024], [255, 0, 255, 255]);
+        canvas.text_mid(&self.fonts, Face::Bold, 44.0, 256.0, 900.0, WHITE, label);
+        canvas
+    }
+
+    /// The app's page as `app` walks it and `app_view` paints it: a bar at the foot with the sections,
+    /// what plays above it, the section's page over them. The page below this one is the older one.
+    #[allow(clippy::too_many_arguments)]
+    pub fn app_page(&mut self, app: &crate::app::App, library: &Library, player: &crate::remote::View, now: &Now, look: Look, tuned: bool, said: &str) -> Vec<Sprite> {
+        app_view::page(self, app, library, player, now, look, tuned, said)
     }
 
     /// The app's page. Moving within what is in view paints nothing anew. `tuned`: the listener's radio is
@@ -624,6 +705,35 @@ impl Glass {
     }
 }
 
+/// Debug: where the four marks of the gauge are on the page (their middles), and how large they are.
+pub const GAUGE: [[f32; 2]; 4] = [[70.0, 70.0], [470.0, 70.0], [470.0, 850.0], [70.0, 850.0]];
+pub const GAUGE_MARK: f32 = 30.0;
+
+/// Debug: four marks of one colour well inside the glass. The glass's own edge and its picture stay in
+/// view around them, so a film of the game shows both where the page is laid and where the glass is.
+pub fn gauge() -> Vec<Sprite> {
+    GAUGE.iter().map(|[x, y]| block([x - GAUGE_MARK / 2.0, y - GAUGE_MARK / 2.0, GAUGE_MARK, GAUGE_MARK], [255, 0, 255, 255])).collect()
+}
+
+/// The display's dark border around the page: a sprite along each side and one in each corner.
+pub fn rim() -> Vec<Sprite> {
+    let (w, h, corner, long) = (W as f32, H as f32, CORNER + RIM_OUT, RIM_LONG - 8.0);
+    // The sides reach a little under the corners, so that no line of the glass shows where they meet.
+    let (from, lap) = (CORNER - 1.5, 3.0);
+    let [top, foot, left, right] = RIM_SIDES;
+    let [top_left, top_right, foot_right, foot_left] = RIM_CORNERS;
+    vec![
+        piece([top[0] + 4.0, top[1], long, RIM], [from, -RIM_OUT, w - 2.0 * CORNER + lap, RIM], WHITE),
+        piece([foot[0] + 4.0, foot[1], long, RIM], [from, h + RIM_OUT - RIM, w - 2.0 * CORNER + lap, RIM], WHITE),
+        piece([left[0], left[1] + 4.0, RIM, long], [-RIM_OUT, from, RIM, h - 2.0 * CORNER + lap], WHITE),
+        piece([right[0], right[1] + 4.0, RIM, long], [w + RIM_OUT - RIM, from, RIM, h - 2.0 * CORNER + lap], WHITE),
+        piece([top_left[0], top_left[1], corner, corner], [-RIM_OUT, -RIM_OUT, corner, corner], WHITE),
+        piece([top_right[0], top_right[1], corner, corner], [w - CORNER, -RIM_OUT, corner, corner], WHITE),
+        piece([foot_right[0], foot_right[1], corner, corner], [w - CORNER, h - CORNER, corner, corner], WHITE),
+        piece([foot_left[0], foot_left[1], corner, corner], [-RIM_OUT, h - CORNER, corner, corner], WHITE),
+    ]
+}
+
 /// The plain block of the pieces' picture, as a part of it: for marks drawn straight onto the screen.
 pub fn block_part() -> [f32; 4] {
     block([0.0; 4], WHITE).part
@@ -683,10 +793,22 @@ fn paint_pieces(canvas: &mut Canvas, fonts: &Fonts) {
     canvas.round(rect(ROW_PIECE), 12.0, WHITE);
     canvas.ring(rect(RING), RING[2] / 2.0, 4.0, WHITE);
     canvas.ring(rect(LONG_RING), LONG_RING[3] / 2.0, 3.0, WHITE);
+    let (page, corner) = ([W as f32, H as f32], (CORNER + RIM_OUT) as i32);
+    let side = |canvas: &mut Canvas, at: [f32; 2], size: [i32; 2], origin: [f32; 2]| canvas.rim([at[0] as i32, at[1] as i32, size[0], size[1]], origin, page, CORNER, RIM_OUT, RIM, RIM_FEATHER, RIM_COLOR);
+    let (long, thick) = (RIM_LONG as i32, RIM as i32);
+    side(canvas, RIM_SIDES[0], [long, thick], [200.0, -RIM_OUT]);
+    side(canvas, RIM_SIDES[1], [long, thick], [200.0, H as f32 + RIM_OUT - RIM]);
+    side(canvas, RIM_SIDES[2], [thick, long], [-RIM_OUT, 300.0]);
+    side(canvas, RIM_SIDES[3], [thick, long], [W as f32 + RIM_OUT - RIM, 300.0]);
+    side(canvas, RIM_CORNERS[0], [corner, corner], [-RIM_OUT, -RIM_OUT]);
+    side(canvas, RIM_CORNERS[1], [corner, corner], [W as f32 - CORNER, -RIM_OUT]);
+    side(canvas, RIM_CORNERS[2], [corner, corner], [W as f32 - CORNER, H as f32 - CORNER]);
+    side(canvas, RIM_CORNERS[3], [corner, corner], [-RIM_OUT, H as f32 - CORNER]);
     for (at, letter) in DIGIT_LETTERS.chars().enumerate() {
         let middle = DIGITS_AT[0] + (at as f32 + 0.5) * DIGIT[0];
         canvas.text_mid(fonts, Face::Regular, 21.0, middle, DIGITS_AT[1] + 23.0, WHITE, &letter.to_string());
     }
+    app_view::pieces(canvas, fonts);
 }
 
 /// The station's sign and its name, along the top.
@@ -1004,6 +1126,18 @@ mod tests {
         // A piece laid over the page is cut as well, its parts side by side without reaching into each other.
         let piece = laid(&[Sprite { layer: PIECES_LAYER, area: [0.0, 300.0, 508.0, 72.0], color: WHITE, part: [0.0, 0.0, 1.0, 0.5] }], &glass);
         assert!(piece.len() == 19 && piece[0].part[2] == piece[1].part[0] && piece[0].part[1] == 0.0 && piece[0].part[3] == 0.5, "{}", piece.len());
+        // A thin line across the page is one sprite, lying along the glass's own line: its two ends are where
+        // the glass has them, and it is as thick as the glass's band is there.
+        let line = laid(&[Sprite { layer: PIECES_LAYER, area: [40.0, 614.0, 460.0, 4.0], color: WHITE, part: [0.0, 0.0, 0.1, 0.1] }], &glass);
+        assert_eq!(line.len(), 1);
+        let (sin, cos) = (-line[0].heading).sin_cos();
+        let end = |side: f32| [line[0].centre[0] + side * line[0].size[0] / 2.0 * cos, line[0].centre[1] + side * line[0].size[0] / 2.0 * sin];
+        let (left, right) = (glass.lay([40.0, 616.0, 0.0, 0.0]).0, glass.lay([500.0, 616.0, 0.0, 0.0]).0);
+        assert!((end(-1.0)[0] - left[0]).abs() < 2e-4 && (end(-1.0)[1] - left[1]).abs() < 2e-4 && (end(1.0)[0] - right[0]).abs() < 2e-4 && (end(1.0)[1] - right[1]).abs() < 2e-4, "{:?} {:?} against {left:?} {right:?}", end(-1.0), end(1.0));
+        // The border: four sides, each one sprite, and four corners; all of it within the pieces' picture.
+        let border = laid(&rim(), &glass);
+        assert_eq!(border.len(), 8);
+        assert!(rim().iter().all(|sprite| sprite.part.iter().all(|at| (0.0..=1.0).contains(at))) && RIM_CORNERS[3][0] + CORNER + RIM_OUT <= PARTS_SIZE[0] && RIM_CORNERS[0][1] + CORNER + RIM_OUT <= PARTS_SIZE[1]);
         // On a glass that is a plain rectangle nothing is turned, and the page's parts do reach into each other.
         let upright = laid(&[whole(PAGE_LAYER)], &Quad::of(Place::CAR, shape));
         assert!(upright.iter().all(|part| part.heading == 0.0));

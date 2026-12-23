@@ -75,6 +75,10 @@ pub use hash::name_hash;
 pub use radio::{Listing, Radio, describe};
 pub use sound::Source;
 pub use tune::tune_in;
+// For `rest`: the game's pictures of ours made small while nothing of ours is drawn, and how long
+// handing pictures over has taken so far.
+pub use sprite::{rest as rest_picture, tidy as tidy_pictures};
+pub use vise::given_micros;
 
 /// Frames of the station's audio the game holds and has not played yet.
 pub fn buffered(hash: u32) -> u32 {

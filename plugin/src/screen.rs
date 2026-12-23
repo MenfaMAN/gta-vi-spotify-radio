@@ -22,6 +22,10 @@ use crate::webapi::Entry;
 
 #[path = "search_view.rs"]
 mod search_view;
+#[path = "stay_view.rs"]
+mod stay_view;
+#[path = "screen_rest.rs"]
+mod rest;
 
 /// The screen as it is laid out here; the game stretches it over its own.
 pub const WIDTH: f32 = 1920.0;
@@ -94,7 +98,7 @@ const PLAYING_TEXT: i32 = LEFT + PLAYING_COVER as i32 + 40;
 const PLAYING_BAR: i32 = PLAYING_TOP + PLAYING_COVER as i32 - 40;
 const PLAYING_FOOT: i32 = PLAYING_TOP + PLAYING_COVER as i32 + 76;
 /// The rows of the settings, under the tabs.
-const SETTING: i32 = 82;
+const SETTING: i32 = 73;
 const SWATCH: i32 = 26;
 
 /// The picture of small pieces the panel is put together with: a plain block, a rounded block and a
@@ -206,6 +210,8 @@ pub struct Screen {
     /// The player's side as last read from Spotify: shuffle and repeat, what comes next, the devices.
     /// Whoever shows the panel sets it before `panel`.
     pub player: Arc<crate::remote::View>,
+    /// What the foot says about keeping the panel open. Whoever shows the panel sets it before `panel`.
+    pub stay: crate::stay::Foot,
 }
 
 impl Screen {
@@ -216,7 +222,7 @@ impl Screen {
         let mut pieces = layer("spotify_radio_pieces", PARTS[0], PARTS[1]);
         paint_pieces(&mut pieces.canvas, &fonts);
         pieces.version = 1;
-        Some(Screen { fonts, covers, layers: [layer("spotify_radio_panel", PANEL[0], PANEL[1]), pieces], painted_for: String::new(), covers_seen: 0, covers_at: Instant::now(), player: Arc::default() })
+        Some(Screen { fonts, covers, layers: [layer("spotify_radio_panel", PANEL[0], PANEL[1]), pieces], painted_for: String::new(), covers_seen: 0, covers_at: Instant::now(), player: Arc::default(), stay: Default::default() })
     }
 
     /// Covers that arrived are painted now and then, not one by one.
@@ -255,7 +261,7 @@ impl Screen {
         };
         // The devices' page, and whether the listener is on a song that a long press would queue.
         let (on_devices, on_song) = (browser.device.is_some(), crate::queue::song_on(browser, library).is_some());
-        let painted_for = format!("{view} {} {} {} {} {} {} {} {:?} {playing_page} {hints:?} {accent:?} {} {on_devices} {on_song}", settings && !browser.on_now, library.version(), now.uri, now.paused, now.shuffle, now.cover, now.episode, now.app, self.player.version);
+        let painted_for = format!("{view} {} {} {} {} {} {} {} {:?} {playing_page} {hints:?} {accent:?} {} {on_devices} {on_song} {:?} {}", settings && !browser.on_now, library.version(), now.uri, now.paused, now.shuffle, now.cover, now.episode, now.app, self.player.version, self.stay, crate::grid::at_the_top(browser));
         if painted_for != self.painted_for || fresh {
             self.painted_for = painted_for;
             let Layer { canvas, version, .. } = &mut self.layers[PAGE];
@@ -289,8 +295,14 @@ impl Screen {
                     }
                 }
             }
-            paint_hints(canvas, &self.fonts, hints, if settings && !browser.on_now { "Change" } else { "Select" }, browser.back_goes_to(), now.episode);
-            crate::queue::paint_hint(canvas, &self.fonts, hints, on_song);
+            let take = if settings && !browser.on_now { "Change" } else { "Select" };
+            // Staying open, the panel has buttons of its own, and B closes it where nothing is left to go back from.
+            let back = if crate::grid::at_the_top(browser) { "Close" } else { browser.back_goes_to() };
+            if !stay_view::paint(canvas, &self.fonts, &self.stay, hints, take, back, now.episode, on_song) {
+                paint_hints(canvas, &self.fonts, hints, take, browser.back_goes_to(), now.episode);
+                crate::queue::paint_hint(canvas, &self.fonts, hints, on_song);
+                stay_view::offer(canvas, &self.fonts, &self.stay);
+            }
             *version += 1;
         }
 
@@ -306,6 +318,9 @@ impl Screen {
             }
         } else if browser.on_now {
             sprites.extend(nine(ROUND_AT, on_screen(NOW.map(|value| value as f32)), FOCUS));
+        } else if browser.tabs && browser.detail.is_none() {
+            // On the row of kinds, where the D-pad changes the kind.
+            over.extend(nine(RING_AT, on_screen(grown(tab_rect(&self.fonts, browser.tab), 5)), WHITE));
         } else {
             match &browser.detail {
                 Some(detail) => match detail.button {

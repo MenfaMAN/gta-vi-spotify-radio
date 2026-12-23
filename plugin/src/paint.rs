@@ -2,10 +2,14 @@
 //! painted here is handed to the game as a texture and drawn by the game.
 
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, Weak};
+use std::time::Instant;
 
 use fontdue::{Font, FontSettings};
 use image::RgbaImage;
+
+use crate::mem::Holder;
 
 /// Red, green, blue, alpha.
 pub type Color = [u8; 4];
@@ -24,11 +28,138 @@ pub enum Face {
     Bold,
 }
 
+/// The PC's fonts and the letters drawn with them. Read once: whoever paints shares the one set.
 pub struct Fonts {
-    regular: Font,
-    bold: Font,
+    shared: Arc<Shared>,
+}
+
+struct Shared {
+    faces: Mutex<Faces>,
     /// Letters already drawn, by face, letter and size in quarter pixels.
     drawn: Mutex<HashMap<(Face, char, u32), Glyph>>,
+}
+
+/// Letters come in blocks of this many. A font is read with the blocks asked for so far, not whole: read
+/// whole, the two fonts of Windows hold 26 MB of shapes for some 9000 letters of every script, of which
+/// a listener sees a few hundred.
+const BLOCK: u32 = 256;
+/// Read from the start: plain letters and digits, the accented letters of western Europe, dashes and quotes.
+const FIRST_BLOCKS: [u32; 2] = [0, 0x2000 / BLOCK];
+
+/// The two fonts as they are read now.
+struct Faces {
+    regular: Font,
+    bold: Font,
+    files: [PathBuf; 2],
+    /// The blocks of letters the fonts were read with, in order; None: whole.
+    blocks: Option<Vec<u32>>,
+    /// The blocks either font has any letter of: for a letter of another block (most of the world's
+    /// scripts, and every emoji) nothing is read again, as there is no shape to be had.
+    known: Vec<u32>,
+    /// What the two fonts hold of the heap, as measured while they were read.
+    bytes: isize,
+}
+
+impl Faces {
+    /// Before `letter` is drawn: a letter of a block not read yet has the fonts read again with that
+    /// block added. Some milliseconds, once for a kind of letters.
+    fn have(&mut self, letter: char) {
+        let block = letter as u32 / BLOCK;
+        if !self.known.contains(&block) {
+            return;
+        }
+        let Some(blocks) = self.blocks.as_mut().filter(|blocks| !blocks.contains(&block)) else {
+            return;
+        };
+        blocks.push(block);
+        blocks.sort_unstable();
+        let (started, blocks) = (Instant::now(), blocks.clone());
+        let ((), bytes) = crate::mem::measured(|| {
+            if let (Some(regular), Some(bold)) = (read(&self.files[0], Some(&blocks)), read(&self.files[1], Some(&blocks))) {
+                (self.regular, self.bold) = (regular, bold);
+            }
+        });
+        self.bytes += bytes;
+        crate::mem::hold_more(Holder::Fonts, bytes, 0);
+        crate::vicehook::log(&format!("Spotify: letters from U+{:04X} on are drawn for the first time: the fonts were read again in {:.1} ms and hold {:.2} MB now", block * BLOCK, started.elapsed().as_secs_f64() * 1000.0, self.bytes as f64 / 1_048_576.0));
+    }
+}
+
+/// The font in `file`, with the letters of `blocks` (None: all of them).
+fn read(file: &Path, blocks: Option<&[u32]>) -> Option<Font> {
+    let whole = std::fs::read(file).ok()?;
+    // Letters are drawn one by one, so what a font says about joining letters is never asked for: it
+    // is not read either.
+    let settings = FontSettings { load_substitutions: blocks.is_none(), ..FontSettings::default() };
+    let bytes = match blocks.and_then(|blocks| only(&whole, blocks)) {
+        Some(part) => part,
+        None => whole,
+    };
+    Font::from_bytes(bytes, settings).ok()
+}
+
+/// The blocks the font in `file` has any letter of.
+fn blocks_in(file: &Path) -> Vec<u32> {
+    let mut blocks = Vec::new();
+    if let Ok(bytes) = std::fs::read(file)
+        && let Ok(face) = ttf_parser::Face::parse(&bytes, 0)
+        && let Some(table) = face.tables().cmap
+    {
+        for list in table.subtables.into_iter().filter(|list| list.is_unicode()) {
+            list.codepoints(|code| {
+                if blocks.last() != Some(&(code / BLOCK)) {
+                    blocks.push(code / BLOCK);
+                }
+            });
+        }
+    }
+    blocks.sort_unstable();
+    blocks.dedup();
+    blocks
+}
+
+/// The font file `file` with its list of letters cut down to those of `blocks`: the shapes all stay in
+/// the file, and whoever reads it works out only the listed ones. None for a file that is not one font
+/// with a table of letters.
+fn only(file: &[u8], blocks: &[u32]) -> Option<Vec<u8>> {
+    if file.get(..4)? == b"ttcf" {
+        return None;
+    }
+    let face = ttf_parser::Face::parse(file, 0).ok()?;
+    // Runs of letters whose shapes follow one another: first letter, last letter, first shape.
+    let mut runs: Vec<[u32; 3]> = Vec::new();
+    for code in blocks.iter().flat_map(|block| block * BLOCK..(block + 1) * BLOCK) {
+        let Some(shape) = char::from_u32(code).and_then(|letter| face.glyph_index(letter)).map(|shape| u32::from(shape.0)).filter(|shape| *shape != 0) else {
+            continue;
+        };
+        match runs.last_mut() {
+            Some([first, last, first_shape]) if *last + 1 == code && *first_shape + (code - *first) == shape => *last = code,
+            _ => runs.push([code, code, shape]),
+        }
+    }
+    // A table of letters with one list in it, of the kind that holds runs (format 12).
+    let mut table: Vec<u8> = Vec::with_capacity(28 + runs.len() * 12);
+    for (value, wide) in [(0u32, false), (1, false), (3, false), (10, false), (12, true), (12, false), (0, false), (16 + runs.len() as u32 * 12, true), (0, true), (runs.len() as u32, true)] {
+        if wide { table.extend(value.to_be_bytes()) } else { table.extend((value as u16).to_be_bytes()) }
+    }
+    runs.iter().flatten().for_each(|value| table.extend(value.to_be_bytes()));
+    // The file's list of tables is told where the new one is: at the end.
+    let tables = usize::from(u16::from_be_bytes(file.get(4..6)?.try_into().ok()?));
+    let record = (0..tables).map(|table| 12 + table * 16).find(|at| file.get(*at..*at + 4) == Some(b"cmap"))?;
+    let mut part = file.to_vec();
+    part.resize(part.len().next_multiple_of(4), 0);
+    let at = part.len() as u32;
+    part.get_mut(record + 8..record + 16)?.copy_from_slice(&[at.to_be_bytes(), (table.len() as u32).to_be_bytes()].concat());
+    part.extend(table);
+    Some(part)
+}
+
+impl Drop for Shared {
+    fn drop(&mut self) {
+        let letters = self.drawn.lock().map_or((0, 0), |drawn| (drawn.values().map(Glyph::weight).sum::<usize>(), drawn.len()));
+        crate::mem::hold_more(Holder::Fonts, -self.faces.lock().map_or(0, |faces| faces.bytes), -2);
+        crate::mem::hold_more(Holder::Letters, -(letters.0 as isize), -(letters.1 as isize));
+    }
 }
 
 #[derive(Clone)]
@@ -42,23 +173,48 @@ struct Glyph {
     coverage: std::sync::Arc<Vec<u8>>,
 }
 
+impl Glyph {
+    /// What a drawn letter holds of the heap, about: its picture and its place in the list.
+    fn weight(&self) -> usize {
+        self.coverage.len() + size_of::<Glyph>() + 48
+    }
+}
+
 impl Fonts {
     /// The PC's fonts; None when it has none of the ones we know.
     pub fn load() -> Option<Fonts> {
-        let read = |names: &[&str]| names.iter().find_map(|name| Font::from_bytes(std::fs::read(format!("{FONT_FOLDER}\\{name}")).ok()?, FontSettings::default()).ok());
-        Some(Fonts { regular: read(&REGULAR)?, bold: read(&BOLD)?, drawn: Mutex::default() })
+        static LOADED: Mutex<Weak<Shared>> = Mutex::new(Weak::new());
+        let cuts = crate::mem::cuts();
+        let mut loaded = LOADED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        // The panel and the phone's page draw with the same two fonts: they are read once.
+        if cuts && let Some(shared) = loaded.upgrade() {
+            return Some(Fonts { shared });
+        }
+        let blocks = cuts.then(|| FIRST_BLOCKS.to_vec());
+        let first = |names: &[&str]| names.iter().map(|name| PathBuf::from(format!("{FONT_FOLDER}\\{name}"))).find_map(|file| Some((read(&file, blocks.as_deref())?, file)));
+        let (fonts, bytes) = crate::mem::measured(|| Some((first(&REGULAR)?, first(&BOLD)?)));
+        let ((regular, regular_file), (bold, bold_file)) = fonts?;
+        crate::mem::hold_more(Holder::Fonts, bytes, 2);
+        let mut known = blocks_in(&regular_file);
+        known.extend(blocks_in(&bold_file));
+        let shared = Arc::new(Shared { faces: Mutex::new(Faces { regular, bold, files: [regular_file, bold_file], blocks, known, bytes }), drawn: Mutex::default() });
+        *loaded = Arc::downgrade(&shared);
+        Some(Fonts { shared })
     }
 
     fn glyph(&self, face: Face, letter: char, size: f32) -> Glyph {
         let key = (face, letter, (size * 4.0) as u32);
-        let mut drawn = self.drawn.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut drawn = self.shared.drawn.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(glyph) = drawn.get(&key) {
             return glyph.clone();
         }
-        let font = if face == Face::Bold { &self.bold } else { &self.regular };
+        let mut faces = self.shared.faces.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        faces.have(letter);
+        let font = if face == Face::Bold { &faces.bold } else { &faces.regular };
         // A letter the font does not have takes no room, rather than showing as an empty box.
         let (metrics, coverage) = if font.lookup_glyph_index(letter) == 0 && !letter.is_whitespace() { (fontdue::Metrics::default(), Vec::new()) } else { font.rasterize(letter, size) };
         let glyph = Glyph { width: metrics.width, height: metrics.height, left: metrics.xmin, top: metrics.ymin + metrics.height as i32, advance: metrics.advance_width, coverage: std::sync::Arc::new(coverage) };
+        crate::mem::hold_more(Holder::Letters, glyph.weight() as isize, 1);
         drawn.insert(key, glyph.clone());
         glyph
     }
@@ -99,8 +255,24 @@ impl Canvas {
         Canvas { width, height, pixels: vec![0; width as usize * height as usize * 4] }
     }
 
+    /// Empties the picture. One whose pixels were let go (`rest`) has them back here: every painting of
+    /// a page begins with this.
     pub fn clear(&mut self) {
-        self.pixels.fill(0);
+        let whole = self.width as usize * self.height as usize * 4;
+        if self.pixels.len() == whole {
+            self.pixels.fill(0);
+        } else {
+            self.pixels = vec![0; whole];
+        }
+    }
+
+    /// Lets the pixels go while the picture is not shown. Nothing may be painted on it before `clear`.
+    pub fn rest(&mut self) {
+        self.pixels = Vec::new();
+    }
+
+    pub fn rested(&self) -> bool {
+        self.pixels.is_empty()
     }
 
     /// Lays `color` over the pixel, as much as `coverage` (0 to 1) says.
@@ -153,6 +325,24 @@ impl Canvas {
                 let depth = rounded(from_left as f32 + 0.5, from_top as f32 + 0.5, w as f32, h as f32, radius);
                 if depth > -0.5 {
                     self.blend(column, row, color, depth + 0.5);
+                }
+            }
+        }
+    }
+
+    /// A piece of the dark border a display has along its edge: the band `thick` wide along the inside of a
+    /// rounded rectangle (`page` wide and tall, grown by `out` on every side, its corners rounded by
+    /// `radius`), soft over `feather` at its outer edge. The piece painted at `x`, `y` (`w` by `h`) is the
+    /// part of that band whose top left is at `origin` of the page.
+    #[allow(clippy::too_many_arguments)]
+    pub fn rim(&mut self, [x, y, w, h]: [i32; 4], origin: [f32; 2], page: [f32; 2], radius: f32, out: f32, thick: f32, feather: f32, color: Color) {
+        for row in 0..h {
+            for column in 0..w {
+                let (px, py) = (origin[0] + column as f32 + 0.5 + out, origin[1] + row as f32 + 0.5 + out);
+                let depth = rounded(px, py, page[0] + 2.0 * out, page[1] + 2.0 * out, radius + out);
+                let cover = (depth / feather).clamp(0.0, 1.0) * (thick - depth + 0.5).clamp(0.0, 1.0);
+                if cover > 0.0 {
+                    self.blend(x + column, y + row, color, cover);
                 }
             }
         }
@@ -325,6 +515,59 @@ pub fn clock(seconds: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_font_read_in_part_draws_its_letters_just_as_the_whole_font_does() {
+        let file = Path::new(FONT_FOLDER).join(REGULAR[0]);
+        let cyrillic = 0x0400 / BLOCK;
+        let blocks = [0, 1, cyrillic, 0x2000 / BLOCK];
+        let (whole, whole_bytes) = crate::mem::measured(|| read(&file, None).expect("a font"));
+        let (part, part_bytes) = crate::mem::measured(|| read(&file, Some(&blocks)).expect("a font"));
+        for letter in "AgjQ@ 0\u{e9}\u{df}\u{f1}\u{416}\u{44f}\u{2013}\u{2026}\u{2019}".chars() {
+            assert!(part.lookup_glyph_index(letter) != 0 || letter == ' ', "{letter}");
+            for size in [13.0, 22.0, 40.0] {
+                let (metrics, coverage) = whole.rasterize(letter, size);
+                let (part_metrics, part_coverage) = part.rasterize(letter, size);
+                assert!(metrics == part_metrics && coverage == part_coverage, "{letter} at {size}");
+            }
+        }
+        // A letter of a block that was not read has no shape (the plugin reads its block first), and
+        // the part holds a small share of what the whole font holds.
+        assert!(whole.lookup_glyph_index('\u{3a9}') != 0 && part.lookup_glyph_index('\u{3a9}') == 0);
+        assert!(part_bytes * 6 < whole_bytes, "{part_bytes} of {whole_bytes}");
+    }
+
+    #[test]
+    fn letters_of_a_kind_not_read_yet_are_read_when_they_are_first_drawn() {
+        let fonts = Fonts::load().expect("a font");
+        let whole = read(&Path::new(FONT_FOLDER).join(BOLD[0]), None).expect("a font");
+        // Armenian: nothing else in the tests draws it.
+        let letter = '\u{531}';
+        let before = fonts.shared.faces.lock().unwrap().blocks.clone().expect("read in part");
+        assert!(!before.contains(&(letter as u32 / BLOCK)));
+        let wide = fonts.width(Face::Bold, 20.0, "\u{531}");
+        assert!(wide > 0.0 && wide == whole.metrics(letter, 20.0).advance_width);
+        let after = fonts.shared.faces.lock().unwrap().blocks.clone().expect("read in part");
+        assert!(after.contains(&(letter as u32 / BLOCK)) && after.is_sorted() && after.len() == before.len() + 1);
+        // A letter neither font has (most scripts, every emoji) has nothing read for it.
+        assert_eq!(fonts.width(Face::Regular, 20.0, "\u{4e2d}\u{1f600}"), 0.0);
+        assert_eq!(fonts.shared.faces.lock().unwrap().blocks.as_ref(), Some(&after));
+        // Whoever loads the fonts again shares the same ones.
+        assert!(Arc::ptr_eq(&Fonts::load().expect("a font").shared, &fonts.shared));
+    }
+
+    #[test]
+    fn a_canvas_let_go_holds_nothing_and_is_whole_again_when_it_is_cleared() {
+        let mut canvas = Canvas::new(40, 30);
+        canvas.fill([0, 0, 40, 30], WHITE);
+        canvas.rest();
+        assert!(canvas.rested() && canvas.pixels.capacity() == 0);
+        canvas.clear();
+        assert!(!canvas.rested() && canvas.pixels.len() == 40 * 30 * 4 && canvas.pixels.iter().all(|byte| *byte == 0));
+        canvas.fill([0, 0, 40, 30], WHITE);
+        canvas.clear();
+        assert!(canvas.pixels.iter().all(|byte| *byte == 0));
+    }
 
     #[test]
     fn a_rounded_rectangle_is_full_in_the_middle_and_empty_in_its_corners() {

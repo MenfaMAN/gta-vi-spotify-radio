@@ -98,7 +98,7 @@ def focus():
 
 
 def keys(steps):
-    unknown = [part for step in steps for part in step.partition(":")[0].split("+") if part not in SCAN and part not in ("wait", "down", "up", "shot")]
+    unknown = [part for step in steps for part in step.partition(":")[0].split("+") if part not in SCAN and part not in ("wait", "down", "up", "shot", "set", "look")]
     unknown += [step.partition(":")[2] for step in steps if step.startswith(("down:", "up:")) and step.partition(":")[2] not in SCAN]
     if unknown:
         sys.exit(f"unknown keys {unknown}: nothing sent")
@@ -126,6 +126,22 @@ def run(steps, hwnd, held):
             continue
         if name == "shot":  # shot:F:/path.png
             shot(step.partition(":")[2])
+            continue
+        if name == "set":  # set:key=value: a line of the plugin's settings (a debug build reads them again twice a second)
+            key, _, value = step.partition(":")[2].partition("=")
+            from local import APP  # the game's folder, as local.json names it
+            ini = os.path.join(str(APP), "plugins", "spotify_radio.ini")
+            with open(ini, encoding="utf-8") as file:
+                kept = [line for line in file.read().splitlines() if line.split("=")[0].strip() != key.strip()]
+            with open(ini, "w", encoding="utf-8") as file:
+                file.write("\n".join(kept + [f"{key.strip()} = {value.strip()}"]) + "\n")
+            time.sleep(0.75)
+            continue
+        if name == "look":  # look:dx,dy,n,ms: the mouse moved by dx,dy counts in n moves, ms apart (turns the camera)
+            dx, dy, moves, pause = [int(part) for part in step.partition(":")[2].split(",")]
+            for _ in range(moves):
+                user32.mouse_event(0x0001, dx // moves, dy // moves, 0, 0)
+                time.sleep(pause / 1000)
             continue
         if user32.GetForegroundWindow() != hwnd:
             sys.exit(f"another window took over before {step}: stopped")

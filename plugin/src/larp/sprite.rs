@@ -40,17 +40,34 @@ impl Picture {
 const TURNS: usize = 3;
 /// A picture is given anew only when nothing was drawn from it for this long: several frames at any rate.
 const REST: Duration = Duration::from_millis(300);
+/// A picture behind a name that is no longer the one drawn from, left alone for this long, is given
+/// again as a few pixels: three whole pictures behind the panel's page would be three times its video
+/// memory. Several times `REST`: what may be painted over after `REST` may as well be made small.
+const SPARE: Duration = Duration::from_secs(1);
+/// The spare pictures are looked at this often.
+const TIDY_EVERY: Duration = Duration::from_millis(250);
+const SMALL: u32 = crate::mem::SMALL;
+const NOTHING: [u8; (SMALL * SMALL * 4) as usize] = [0; (SMALL * SMALL * 4) as usize];
 
 struct Turn {
     key: u64,
     name: u32,
     drawn: Option<Instant>,
+    /// It was given again as a few pixels, and holds nothing to draw.
+    small: bool,
 }
 
 struct Name {
     name: String,
     turns: Vec<Turn>,
     waits: bool,
+    /// The picture the latest painting went into: the one that is drawn from.
+    current: usize,
+}
+
+/// The name the game knows the picture of this turn by.
+fn under(name: &str, turn: usize) -> String {
+    if turn == 0 { name.to_string() } else { format!("{name}_{}", turn + 1) }
 }
 
 static NAMES: Mutex<Vec<Name>> = Mutex::new(Vec::new());
@@ -70,7 +87,7 @@ pub(super) fn give(name: &str, width: u32, height: u32, pixels: &[u8]) -> Option
     }
     let mut names = NAMES.lock().ok()?;
     let at = names.iter().position(|held| held.name == name).unwrap_or_else(|| {
-        names.push(Name { name: name.to_string(), turns: Vec::new(), waits: false });
+        names.push(Name { name: name.to_string(), turns: Vec::new(), waits: false, current: 0 });
         names.len() - 1
     });
     let held = &mut names[at];
@@ -84,10 +101,11 @@ pub(super) fn give(name: &str, width: u32, height: u32, pixels: &[u8]) -> Option
         return None;
     };
     held.waits = false;
-    let under = if turn == 0 { name.to_string() } else { format!("{name}_{}", turn + 1) };
+    let under = under(name, turn);
     let key = vise::picture(&under, width, height, pixels)?;
-    let given = Turn { key, name: name_hash(&under), drawn: None };
+    let given = Turn { key, name: name_hash(&under), drawn: None, small: false };
     let answer = (given.key, given.name);
+    held.current = turn;
     if turn < held.turns.len() {
         held.turns[turn] = given;
     } else {
@@ -106,15 +124,69 @@ pub(super) fn drawn(key: u64, name: u32) {
     }
 }
 
-/// Which of a name's pictures the next painting goes into, given how long ago each was drawn from (None:
-/// never): a new one while fewer than `most` are held, else the one left alone longest if that is `rest`
-/// or more. None: all are in use, later.
-fn turn_for(rested: &[Option<Duration>], most: usize, rest: Duration) -> Option<usize> {
-    if rested.len() < most {
-        return Some(rested.len());
+/// Each frame: a spare picture (one behind a name that is not the one drawn from) that was left alone
+/// for `SPARE` is given again as a few pixels, so that the game holds one whole picture for a name and
+/// not three. On the game's script thread only.
+pub fn tidy() {
+    static LOOKED: Mutex<Option<Instant>> = Mutex::new(None);
+    {
+        let mut looked = LOOKED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if looked.is_some_and(|at| at.elapsed() < TIDY_EVERY) {
+            return;
+        }
+        *looked = Some(Instant::now());
     }
-    let (turn, longest) = rested.iter().enumerate().max_by_key(|(_, rested)| rested.unwrap_or(Duration::MAX))?;
-    longest.is_none_or(|rested| rested >= rest).then_some(turn)
+    let Ok(mut names) = NAMES.lock() else {
+        return;
+    };
+    let now = Instant::now();
+    for held in names.iter_mut() {
+        let rested: Vec<Option<Duration>> = held.turns.iter().map(|turn| turn.drawn.map(|drawn| now.saturating_duration_since(drawn))).collect();
+        for turn in spares(&rested, held.current, SPARE) {
+            if !held.turns[turn].small
+                && let Some(key) = vise::picture(&under(&held.name, turn), SMALL, SMALL, &NOTHING)
+            {
+                (held.turns[turn].key, held.turns[turn].small) = (key, true);
+            }
+        }
+    }
+}
+
+/// Nothing of `name` was drawn for a good while (its page is put away): every picture behind it is given
+/// again as a few pixels. Whoever holds one of them to draw from must forget it. Gives how many were
+/// made small. On the game's script thread only.
+pub fn rest(name: &str) -> usize {
+    let mut made = 0;
+    if let Ok(mut names) = NAMES.lock()
+        && let Some(held) = names.iter_mut().find(|held| held.name == name)
+    {
+        for turn in 0..held.turns.len() {
+            if !held.turns[turn].small
+                && let Some(key) = vise::picture(&under(name, turn), SMALL, SMALL, &NOTHING)
+            {
+                (held.turns[turn].key, held.turns[turn].small) = (key, true);
+                made += 1;
+            }
+        }
+    }
+    // And whatever else the game holds under the name (pictures given in place, for a test).
+    made + vise::rest(name)
+}
+
+/// The pictures behind a name that may be made small: not the one drawn from (`current`), and left alone
+/// for `spare` or never drawn from at all.
+fn spares(rested: &[Option<Duration>], current: usize, spare: Duration) -> Vec<usize> {
+    rested.iter().enumerate().filter(|(turn, rested)| *turn != current && rested.is_none_or(|rested| rested >= spare)).map(|(turn, _)| turn).collect()
+}
+
+/// Which of a name's pictures the next painting goes into, given how long ago each was drawn from (None:
+/// never): the one left alone longest if that is `rest` or more, else a further one while fewer than
+/// `most` are held. None: all are in use, later. So a picture that is never painted anew while it is
+/// shown (the pieces, the phone's icon) stays one picture, and only a page that is painted again while
+/// the game draws from it has others to take turns with.
+fn turn_for(rested: &[Option<Duration>], most: usize, rest: Duration) -> Option<usize> {
+    let longest = rested.iter().enumerate().max_by_key(|(_, rested)| rested.unwrap_or(Duration::MAX)).filter(|(_, rested)| rested.is_none_or(|rested| rested >= rest));
+    longest.map(|(turn, _)| turn).or((rested.len() < most).then_some(rested.len()))
 }
 
 /// Draws the part `uv` (left, top, right, bottom, 0 to 1) of `picture` in `area` (left, top, width, height,
@@ -156,7 +228,29 @@ mod tests {
     fn the_first_paintings_of_a_name_each_get_a_picture_of_their_own() {
         assert_eq!(turn_for(&[], 3, REST), Some(0));
         assert_eq!(turn_for(&[ms(0)], 3, REST), Some(1));
-        assert_eq!(turn_for(&[ms(500), ms(0)], 3, REST), Some(2));
+        assert_eq!(turn_for(&[ms(120), ms(0)], 3, REST), Some(2));
+        // One left alone long enough is taken again before a third is made.
+        assert_eq!(turn_for(&[ms(500), ms(0)], 3, REST), Some(0));
+    }
+
+    #[test]
+    fn a_picture_never_painted_anew_while_it_is_shown_stays_one_picture() {
+        // The pieces and the phone's icon: given once, drawn, put away, given again much later.
+        assert_eq!(turn_for(&[ms(9000)], 3, REST), Some(0));
+        assert_eq!(turn_for(&[None], 3, REST), Some(0));
+    }
+
+    #[test]
+    fn spare_pictures_are_made_small_and_the_one_drawn_from_never_is() {
+        const SPARE: Duration = Duration::from_secs(1);
+        // The page was painted three times in a second: the third painting is on the screen.
+        assert_eq!(spares(&[ms(700), ms(400), ms(0)], 2, SPARE), Vec::<usize>::new());
+        assert_eq!(spares(&[ms(1300), ms(1000), ms(0)], 2, SPARE), [0, 1]);
+        // One that was given and never drawn from (a painting overtaken by the next) is spare at once.
+        assert_eq!(spares(&[ms(0), None, ms(20)], 0, SPARE), [1]);
+        // The one drawn from stays whole however long ago that was: its page is put away, and whoever
+        // holds it will draw from it again. Only `rest` makes it small, and tells its holder.
+        assert_eq!(spares(&[ms(60_000), ms(60_200)], 0, SPARE), [1]);
     }
 
     #[test]

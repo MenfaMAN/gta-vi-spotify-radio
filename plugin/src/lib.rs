@@ -18,6 +18,7 @@ pub mod cues;
 pub mod demo;
 pub mod desktop;
 pub mod glass;
+pub mod inside;
 pub mod library;
 pub mod lyrics;
 pub mod menu;
@@ -36,6 +37,10 @@ pub mod devices;
 pub mod modes;
 pub mod queue;
 pub mod remote;
+// The panel walked in four directions with the D-pad, and kept open for that.
+pub mod grid;
+pub mod stay;
+pub mod app;
 
 mod car;
 mod chord;
@@ -53,4 +58,7 @@ mod plugin;
 #[allow(dead_code)]
 mod vicehook;
 pub mod viseplugin;
+// How much memory the plugin holds, and letting go of what is not on the screen.
+pub mod mem;
+mod rest;
 

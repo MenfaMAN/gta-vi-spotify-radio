@@ -53,6 +53,9 @@ volume_down = LeftBracket
 volume_up = RightBracket
 # With the radio menu open: back, and on the grid the next kind (Playlists, Podcasts, Albums, Settings).
 panel = Home
+# With the radio menu open: keeps the panel on screen with the menu's key let go; then the arrows move
+# in it, Enter takes and Backspace goes back and closes. On a pad: LT and RT together.
+keep = Delete
 # Tunes the radio of the car you sit in to the station, without the radio menu.
 tune_in = End
 

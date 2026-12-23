@@ -19,6 +19,8 @@ pub struct Config {
     pub volume_up: u32,
     /// With the radio menu open: back, and on the grid the next kind.
     pub panel: u32,
+    /// With the radio menu open: keeps the panel on screen with the menu's key let go.
+    pub keep: u32,
     pub tune_in: u32,
     /// Milliseconds after the last letter of a search until Spotify is asked.
     pub search_pause: u64,
@@ -81,6 +83,35 @@ pub struct Config {
     pub phone_guard: bool,
     /// The game is asked, frame by frame, not to act on the actions that leave the phone.
     pub phone_disable: bool,
+    /// The app's page is shown by the phone's own screen (as the home screen's picture, the home's tiles
+    /// taken away meanwhile), not laid over the game's picture.
+    pub phone_inside: bool,
+    /// Debug: how a changed page is told to the phone (0: the picture alone, 1: and the field told, 2: two
+    /// pictures in turn), what of the home screen is taken away (1 its tiles, 2 the name under them, 4 its
+    /// second list), and how much room the page leaves at its top for the phone's own line of time and weather.
+    pub phone_hide: i32,
+    pub phone_top: i32,
+    pub phone_poke: [u64; 5],
+    /// How the home screen's focus is walked back to our tile after Back: the control sets pressed in (bits
+    /// 0 to 2) and, from 8 on, the front end's actions in place of the menus'. 0: it is not walked.
+    pub phone_nav: u32,
+    /// While the app is open the game lists prompts of ours (SELECT, BACK) where the home screen's were.
+    pub phone_prompts: bool,
+    /// Debug: four marks well inside the glass instead of the card, so that the glass's own edge and
+    /// picture stay in view: for measuring how the page sits on the glass.
+    pub phone_gauge: bool,
+    /// How far ahead of the phone's last known place the page is laid, in turns of the game: the place the
+    /// game gives is a turn old when the picture is shown.
+    pub phone_lead: f32,
+    /// Debug: the game's draw order for the page's sprites (0 to 11); -1 leaves it alone.
+    pub phone_order: i32,
+    /// Debug: tries at drawing into the phone's own render target (0: none).
+    pub phone_rt: i32,
+    /// Debug: every turn's places written to glass-trace.tsv.
+    pub phone_trace: bool,
+    /// The page is taken away while the glass moves faster than this (parts of the screen's height a
+    /// second), and brought back when it is steady; 0: never.
+    pub phone_fade: f32,
 }
 
 /// How much of the keyboard is kept from the game while the app is open.
@@ -111,6 +142,8 @@ impl Default for Config {
             volume_down: 0xDB,
             volume_up: 0xDD,
             panel: keys::HOME,
+            // Not Insert: the loader's own menu opens with it (and with F4), and the key never reaches a plugin.
+            keep: 0x2E,
             tune_in: 0x23,
             search_pause: 600,
             seek_seconds: 10.0,
@@ -142,6 +175,18 @@ impl Default for Config {
             phone_hold: Hold::Auto,
             phone_guard: true,
             phone_disable: false,
+            phone_inside: true,
+            phone_hide: crate::inside::AS_IT_COMES,
+            phone_top: 54,
+            phone_poke: [0; 5],
+            phone_nav: 5,
+            phone_prompts: true,
+            phone_gauge: false,
+            phone_lead: 0.0,
+            phone_order: -1,
+            phone_rt: 0,
+            phone_trace: false,
+            phone_fade: 0.0,
         }
     }
 }
@@ -180,6 +225,9 @@ impl Config {
             format!("volume_up = {}", key(self.volume_up)),
             "# With the radio menu open: back, and on the grid the next kind (Playlists, Podcasts, Albums, Settings).".to_string(),
             format!("panel = {}", key(self.panel)),
+            "# With the radio menu open: keeps the panel on screen with the menu's key let go; then the arrows move".to_string(),
+            "# in it, Enter takes and Backspace goes back and closes. On a pad: LT and RT together.".to_string(),
+            format!("keep = {}", key(self.keep)),
             "# Tunes the radio of the car you sit in to the station, without the radio menu.".to_string(),
             format!("tune_in = {}", key(self.tune_in)),
             "# Search: milliseconds after the last letter until Spotify is asked, 100 to 5000.".to_string(),
@@ -227,13 +275,16 @@ impl Config {
             "# Your own picture for the tile on the radio menu (a square PNG or JPEG). Empty: the plugin's.".to_string(),
             format!("spotify_logo = {}", self.spotify_logo.display()),
             String::new(),
-            "# The Spotify app on the game's phone: a tile on its home screen that opens what is playing and".to_string(),
-            "# your library, worked with the phone's own buttons. An early look, off as it comes: yes switches it on.".to_string(),
+            "# The Spotify app on the game's phone: a tile on its home screen that opens Home, Search, Your".to_string(),
+            "# Library and what is playing, worked with the phone's own buttons. Off as it comes: yes switches it on.".to_string(),
             format!("phone = {}", yes(self.phone)),
-            "# The page lies on the phone's glass wherever the hand holds the phone: the game is asked where".to_string(),
-            "# the phone is in every frame. phone_pane says where the glass is on the phone (nine numbers in".to_string(),
-            "# metres along the phone's own axes: the glass's middle, from there to its right edge, and to".to_string(),
-            "# its top edge). phone_track = no: the page stays at a set place on the screen instead.".to_string(),
+            "# The app's page is shown by the phone's own screen (the game draws it on the glass). no, or a".to_string(),
+            "# game this was not made for: the page is laid over the game's picture where the phone is, as follows.".to_string(),
+            format!("phone_inside = {}", yes(self.phone_inside)),
+            "# Laid over the picture, the page lies on the glass wherever the hand holds the phone: the game is".to_string(),
+            "# asked where the phone is in every frame (not found, the page is not drawn). phone_pane says where".to_string(),
+            "# the glass is on the phone (nine numbers in metres along the phone's own axes: the glass's middle,".to_string(),
+            "# from there to its right edge, and to its top edge). phone_track = no: a set place on the screen instead.".to_string(),
             format!("phone_track = {}", yes(self.phone_track)),
             format!("phone_pane = {}", self.phone_pane.written()),
             "# Those set places, also used when the game does not say where the phone is: at the wheel (seen".to_string(),
@@ -283,6 +334,7 @@ fn parse(text: &str) -> (Config, Vec<String>) {
             "volume_up" => key(&mut config.volume_up, &mut unknown),
             "panel" => key(&mut config.panel, &mut unknown),
             "tune_in" => key(&mut config.tune_in, &mut unknown),
+            "keep" => key(&mut config.keep, &mut unknown),
             "search_pause" => config.search_pause = value.parse().ok().map_or(config.search_pause, |pause: u64| pause.clamp(100, 5000)),
             "seek_seconds" => config.seek_seconds = value.parse().ok().filter(|seconds| (1.0..=600.0).contains(seconds)).unwrap_or(config.seek_seconds),
             "volume" => config.volume = value.parse().ok().map_or(config.volume, |volume: f32| volume.clamp(-40.0, 10.0)),
@@ -326,6 +378,29 @@ fn parse(text: &str) -> (Config, Vec<String>) {
             // For trying in the game only: `no` leaves the hold to the script's own asking, once a tick.
             "phone_guard" => config.phone_guard = unless_no,
             "phone_disable" => config.phone_disable = only_yes,
+            "phone_gauge" => config.phone_gauge = only_yes,
+            "phone_inside" => config.phone_inside = unless_no,
+            // Debug: "0:90:1:0" writes one byte 0 at 0x90 of the home screen's object (name 0; another registered
+            // object by its name's hash), all four in hex.
+            "phone_poke" => {
+                let parts: Vec<u64> = value.split(':').filter_map(|part| u64::from_str_radix(part.trim(), 16).ok()).collect();
+                // A fifth number: the field is a pointer, and the write goes that far into what it points to
+                // (kept as one more, 0 being none). A size of 0 only writes down what is there.
+                config.phone_poke = match parts[..] {
+                    [name, at, size, what] => [name, at, size, what, 0],
+                    [name, at, size, what, inner] => [name, at, size, what, inner + 1],
+                    _ => [0; 5],
+                };
+            }
+            "phone_nav" => config.phone_nav = value.parse().unwrap_or(5),
+            "phone_prompts" => config.phone_prompts = unless_no,
+            "phone_hide" => config.phone_hide = value.parse().unwrap_or(crate::inside::AS_IT_COMES),
+            "phone_top" => config.phone_top = value.parse().ok().map_or(54, |top: i32| top.clamp(0, 200)),
+            "phone_trace" => config.phone_trace = only_yes,
+            "phone_lead" => config.phone_lead = value.parse().ok().map_or(config.phone_lead, |lead: f32| lead.clamp(-1.0, 3.0)),
+            "phone_fade" => config.phone_fade = value.parse().ok().map_or(config.phone_fade, |fade: f32| fade.clamp(0.0, 10.0)),
+            "phone_order" => config.phone_order = value.parse().ok().map_or(config.phone_order, |order: i32| order.clamp(-1, 11)),
+            "phone_rt" => config.phone_rt = value.parse().unwrap_or(0),
             "phone_pane" => match Pane::read(value) {
                 Some(pane) => config.phone_pane = pane,
                 None => unknown.push(format!("{name} = {value}")),

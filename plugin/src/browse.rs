@@ -146,11 +146,30 @@ pub struct Browser {
     /// The devices' page is open, on the device with this number; and how many devices there are.
     pub device: Option<usize>,
     pub devices: usize,
+    /// On the row of kinds along the top, on the kind in view: only the D-pad comes here (see `grid`).
+    pub tabs: bool,
+}
+
+/// Where the listener is in the panel, to come back to: see `grid` and `stay`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Place {
+    pub tab: usize,
+    pub on_now: bool,
+    pub tabs: bool,
+    pub chip: Option<usize>,
+    pub device: Option<usize>,
+    at: [usize; TABS.len()],
+    first_row: [usize; TABS.len()],
+    pub setting: usize,
+    /// In what is opened: the row, the first row in view, the button.
+    pub detail: Option<(usize, usize, Option<usize>)>,
+    /// In the search: the cell of the strip, whether down in what was found, and on which of it.
+    pub search: (usize, bool, usize),
 }
 
 impl Default for Browser {
     fn default() -> Browser {
-        Browser { tab: 0, on_now: true, at: [0; TABS.len()], first_row: [0; TABS.len()], detail: None, setting: 0, settings: 0, search: Default::default(), chip: None, device: None, devices: 0 }
+        Browser { tab: 0, on_now: true, at: [0; TABS.len()], first_row: [0; TABS.len()], detail: None, setting: 0, settings: 0, search: Default::default(), chip: None, device: None, devices: 0, tabs: false }
     }
 }
 
@@ -164,7 +183,7 @@ impl Browser {
     /// pauses, as it always did. Where they were in the library is kept.
     pub fn rest(&mut self, library: &Library) {
         self.on_now = true;
-        (self.chip, self.device) = (None, None);
+        (self.chip, self.device, self.tabs) = (None, None, false);
         if self.tab == HOME {
             home(library);
         } else if let Some(source) = self.source() {
@@ -214,7 +233,30 @@ impl Browser {
 
     /// On the letters of the search or on what it found: the presses are `search`'s.
     pub fn searching(&self) -> bool {
-        self.tab == SEARCH && self.detail.is_none() && !self.on_now
+        self.tab == SEARCH && self.detail.is_none() && !self.on_now && !self.tabs
+    }
+
+    /// Puts the listener on the cover numbered `at` of the kind in view, and keeps that cover in view.
+    pub fn go_to(&mut self, at: usize) {
+        self.at[self.tab] = at;
+        let row = at / COLUMNS;
+        self.first_row[self.tab] = self.first_row[self.tab].clamp((row + 1).saturating_sub(GRID_ROWS), row);
+    }
+
+    /// Where the listener is, to come back to with `return_to`.
+    pub fn place(&self) -> Place {
+        let search = (self.search.cell, self.search.in_results, self.search.at);
+        Place { tab: self.tab, on_now: self.on_now, tabs: self.tabs, chip: self.chip, device: self.device, at: self.at, first_row: self.first_row, setting: self.setting, detail: self.detail.as_ref().map(|detail| (detail.at, detail.first, detail.button)), search }
+    }
+
+    /// Back to where the listener was. What is opened stays opened: only the place in it is put back.
+    pub fn return_to(&mut self, place: &Place) {
+        (self.tab, self.on_now, self.tabs, self.chip, self.device) = (place.tab, place.on_now, place.tabs, place.chip, place.device);
+        (self.at, self.first_row, self.setting) = (place.at, place.first_row, place.setting);
+        (self.search.cell, self.search.in_results, self.search.at) = place.search;
+        if let (Some(detail), Some((at, first, button))) = (&mut self.detail, place.detail) {
+            (detail.at, detail.first, detail.button) = (at, first, button);
+        }
     }
 
     pub fn press(&mut self, key: Key, library: &Library) -> Asked {

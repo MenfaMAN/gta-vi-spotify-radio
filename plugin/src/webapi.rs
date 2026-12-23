@@ -485,7 +485,11 @@ fn images(images: &Value) -> (String, String) {
 
 fn agent() -> ureq::Agent {
     let tls = ureq::tls::TlsConfig::builder().provider(ureq::tls::TlsProvider::NativeTls).build();
-    ureq::Agent::config_builder().timeout_global(Some(TIMEOUT)).tls_config(tls).build().into()
+    // Connections left open hold their buffers for good (half a megabyte each as they come): few are
+    // kept, with small ones.
+    let builder = ureq::Agent::config_builder();
+    let builder = if crate::mem::cuts() { builder.max_idle_connections(2).max_idle_connections_per_host(1).input_buffer_size(32 * 1024).output_buffer_size(16 * 1024) } else { builder };
+    builder.timeout_global(Some(TIMEOUT)).tls_config(tls).build().into()
 }
 
 fn now() -> u64 {
