@@ -521,7 +521,9 @@ impl Phone {
                 if debug {
                     vicehook::log(&format!("Spotify: phone: {} of {} x {} given to the game in {:.1} ms: {}", layer.name, layer.canvas.width, layer.canvas.height, started.elapsed().as_secs_f64() * 1000.0, picture.is_some()));
                 }
-                *held = picture.map(|picture| (picture, layer.version));
+                if let Some(picture) = picture {
+                    *held = Some((picture, layer.version));
+                }
             }
         }
         for sprite in glass::laid(&sprites, quad) {

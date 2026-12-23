@@ -45,9 +45,11 @@ A first look without an account: start the game once, close it, set  demo = yes 
 plugins\\{name}.ini, and start it again.
 
 ANOTHER RUNNER THAN VODKA
-  Tried in the game on LarpCity 1.3.1 and under Vice Mods VI's app as well (the README says what was seen
-  there). The loader and this zip go beside the runner's engine program: on LarpCity that is Larp\\bin,
-  the folder that has larp.exe.
+  Tried in the game on LarpCity 1.3.1, larp-more-better 0.8.1, Tequila 0.5.2, Clancy 1.11.0,
+  victory-bogdy 2.5.0 and under Vice Mods VI's app as well (the README says what was seen on each).
+  The loader and this zip go beside the runner's engine program: on LarpCity that is Larp\\bin (the
+  folder that has larp.exe), on larp-more-better and Clancy the bin folder, on Tequila the folder
+  that has tequila.exe.
 
 UPDATE     Unpack the new zip over the old one. Your settings are kept: the zip holds no settings file.
 REMOVE     Delete plugins\\{name}.asi, plugins\\{name}.ini and the folder plugins\\{name}.

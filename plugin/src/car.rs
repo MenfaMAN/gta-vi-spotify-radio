@@ -221,6 +221,10 @@ impl Car {
             && let Ok(asked) = std::fs::read_to_string(folder::data().join(TUNE_FILE))
         {
             let _ = std::fs::remove_file(folder::data().join(TUNE_FILE));
+            if asked.trim() == "inplace" {
+                vicehook::log("debug: from now on a new painting replaces the picture the game draws from, as before the pictures took turns");
+                larp::sprite::replace_in_place(true);
+            }
             if asked.trim() == "spotify" {
                 vicehook::log(&format!("debug: tuning the car in to Spotify: {}", larp::tune_in(self.hash)));
                 // A test begins where a listener begins: on the first kind, nothing opened.
@@ -278,7 +282,11 @@ impl Car {
                 if config.debug {
                     vicehook::log(&format!("Spotify: {} of {} x {} given to the game in {:.1} ms: {}", layer.name, layer.canvas.width, layer.canvas.height, started.elapsed().as_secs_f64() * 1000.0, picture.is_some()));
                 }
-                *held = picture.map(|picture| (picture, layer.version));
+                // Not taken now (the game still draws from every picture of the layer): the one held
+                // stays on the screen and the painting is offered again at the next frame.
+                if let Some(picture) = picture {
+                    *held = Some((picture, layer.version));
+                }
             }
         }
         // The panel is laid out for 16 to 9: on a wider game it keeps its shape in the middle.

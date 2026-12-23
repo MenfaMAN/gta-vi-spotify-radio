@@ -6,7 +6,6 @@
 use std::ffi::{CString, c_char, c_void};
 
 use super::hash::name_hash;
-use super::vise;
 use crate::vicehook;
 
 type GetGameUi = extern "system" fn(*mut c_void, u32) -> i32;
@@ -103,8 +102,8 @@ impl Picture {
         if pixels.len() != width as usize * height as usize * 4 {
             return None;
         }
-        let key = vise::picture(name, width, height, pixels)?;
-        Some(Picture { key, name: name_hash(name) })
+        let (key, name) = super::sprite::give(name, width, height, pixels)?;
+        Some(Picture { key, name })
     }
 }
 
@@ -132,6 +131,7 @@ pub fn draw(picture: Picture, centre: [f32; 2], size: [f32; 2], turn: f32, color
         real(uv[3]),
     ];
     vicehook::native(DRAW_SPRITE, &cells);
+    super::sprite::drawn(picture.key, picture.name);
 }
 
 /// Asks for a tile named `label` with `icon` on the phone's home grid. Gives the tile's number and what
