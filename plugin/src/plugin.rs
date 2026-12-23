@@ -62,6 +62,8 @@ pub(crate) static LINE: AtomicU32 = AtomicU32::new(0);
 static STARTED: OnceLock<Instant> = OnceLock::new();
 /// Milliseconds since STARTED of the game's last frame.
 static FRAME_AT: AtomicU64 = AtomicU64::new(0);
+/// Microseconds since STARTED at which this frame's turn of ours began.
+static TURN_AT: AtomicU64 = AtomicU64::new(0);
 
 #[unsafe(no_mangle)]
 pub extern "system" fn DllMain(module: *mut c_void, reason: u32, process_ending: *mut c_void) -> i32 {
@@ -189,9 +191,11 @@ extern "C" fn run() {
     while !SHUTDOWN.load(Ordering::SeqCst) {
         vicehook::wait(0);
         FRAME_AT.store(since_start(), Ordering::Relaxed);
+        TURN_AT.store(micros(), Ordering::Relaxed);
         keyboard.update();
         let (open, said) = menu.open(keyboard.is_down(keys::LEFT), larp::action::radio, Instant::now());
-        keyboard.set_menu(open);
+        // With the app on the phone open, the d-pad is the app's and no radio menu is open.
+        keyboard.set_menu(open && !car.as_ref().is_some_and(Car::on_the_phone));
         if let Some(said) = said {
             vicehook::log(&said);
         }
@@ -291,6 +295,16 @@ fn fill(station: u32, _stream: u32, samples: &mut [i16]) {
 
 fn since_start() -> u64 {
     STARTED.get_or_init(Instant::now).elapsed().as_millis() as u64
+}
+
+/// Microseconds since the plugin started.
+pub(crate) fn micros() -> u64 {
+    STARTED.get_or_init(Instant::now).elapsed().as_micros() as u64
+}
+
+/// When this frame's turn of ours began, as `micros` counts.
+pub(crate) fn turn_began() -> u64 {
+    TURN_AT.load(Ordering::Relaxed)
 }
 
 pub(crate) fn work(run: impl FnOnce() + Send + 'static) {

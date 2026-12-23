@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::glass::{Pane, Place};
 use crate::keys;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -19,6 +20,8 @@ pub struct Config {
     /// With the radio menu open: back, and on the grid the next kind.
     pub panel: u32,
     pub tune_in: u32,
+    /// Milliseconds after the last letter of a search until Spotify is asked.
+    pub search_pause: u64,
     pub seek_seconds: f64,
     /// Decibels on top of the game's radio level.
     pub volume: f32,
@@ -59,6 +62,40 @@ pub struct Config {
     pub demo: bool,
     /// Until the own player is set up, the station plays what the Spotify app on this PC plays.
     pub spotify_app: bool,
+    /// The Spotify app on the game's phone: a tile on its home screen.
+    pub phone: bool,
+    /// Where the phone's glass is on the screen, at the wheel and on foot, when the game cannot say where
+    /// the phone is (or `phone_track` is off): the app's page is laid there.
+    pub phone_car: Place,
+    pub phone_foot: Place,
+    /// Debug: a card with coloured corners is laid on the glass whenever the phone is up, to check where
+    /// the page will lie.
+    pub phone_card: bool,
+    /// The glass is found on the screen in every frame from where the phone itself is (`phone_pane` says
+    /// where the glass is on the phone); the two places above only serve when that fails.
+    pub phone_track: bool,
+    pub phone_pane: Pane,
+    /// What is kept from the game while the app is open, beside the phone's own buttons key by key.
+    pub phone_hold: Hold,
+    /// The phone's buttons are also kept from the game between the loader's ticks, by a thread of ours.
+    pub phone_guard: bool,
+    /// The game is asked, frame by frame, not to act on the actions that leave the phone.
+    pub phone_disable: bool,
+}
+
+/// How much of the keyboard is kept from the game while the app is open.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Hold {
+    /// At the wheel only the phone's own buttons, so that the keyboard still drives the car; on foot all of it.
+    Auto,
+    /// All of it, in every frame.
+    All,
+    /// Only the phone's own buttons, key by key.
+    Keys,
+    /// All of it only while one of the phone's buttons is down.
+    Press,
+    /// Nothing at all: for counting what the game does with a button when it gets every press.
+    Nothing,
 }
 
 pub const FILE: &str = "spotify_radio.ini";
@@ -75,6 +112,7 @@ impl Default for Config {
             volume_up: 0xDD,
             panel: keys::HOME,
             tune_in: 0x23,
+            search_pause: 600,
             seek_seconds: 10.0,
             volume: 0.0,
             subtitles: true,
@@ -95,6 +133,15 @@ impl Default for Config {
             spotify_logo: PathBuf::new(),
             demo: false,
             spotify_app: true,
+            phone: false,
+            phone_car: Place::CAR,
+            phone_foot: Place::FOOT,
+            phone_card: false,
+            phone_track: true,
+            phone_pane: Pane::PHONE,
+            phone_hold: Hold::Auto,
+            phone_guard: true,
+            phone_disable: false,
         }
     }
 }
@@ -135,6 +182,8 @@ impl Config {
             format!("panel = {}", key(self.panel)),
             "# Tunes the radio of the car you sit in to the station, without the radio menu.".to_string(),
             format!("tune_in = {}", key(self.tune_in)),
+            "# Search: milliseconds after the last letter until Spotify is asked, 100 to 5000.".to_string(),
+            format!("search_pause = {}", self.search_pause),
             String::new(),
             "# Decibels on top of the game's radio level, -40 to 10.".to_string(),
             format!("volume = {}", self.volume),
@@ -178,6 +227,25 @@ impl Config {
             "# Your own picture for the tile on the radio menu (a square PNG or JPEG). Empty: the plugin's.".to_string(),
             format!("spotify_logo = {}", self.spotify_logo.display()),
             String::new(),
+            "# The Spotify app on the game's phone: a tile on its home screen that opens what is playing and".to_string(),
+            "# your library, worked with the phone's own buttons. An early look, off as it comes: yes switches it on.".to_string(),
+            format!("phone = {}", yes(self.phone)),
+            "# The page lies on the phone's glass wherever the hand holds the phone: the game is asked where".to_string(),
+            "# the phone is in every frame. phone_pane says where the glass is on the phone (nine numbers in".to_string(),
+            "# metres along the phone's own axes: the glass's middle, from there to its right edge, and to".to_string(),
+            "# its top edge). phone_track = no: the page stays at a set place on the screen instead.".to_string(),
+            format!("phone_track = {}", yes(self.phone_track)),
+            format!("phone_pane = {}", self.phone_pane.written()),
+            "# Those set places, also used when the game does not say where the phone is: at the wheel (seen".to_string(),
+            "# with the driver's eyes) and on foot. Five numbers: the glass's middle from the left and from".to_string(),
+            "# the top, its width and its height (all as parts of a 16:9 picture, 0 to 1), and how far it".to_string(),
+            "# is turned in degrees (clockwise).".to_string(),
+            format!("phone_car = {}", self.phone_car.written()),
+            format!("phone_foot = {}", self.phone_foot.written()),
+            "# With debug = yes: a card with coloured corners where the page would lie, whenever the phone is".to_string(),
+            "# up; and the four lines above are read again while the game runs.".to_string(),
+            format!("phone_card = {}", yes(self.phone_card)),
+            String::new(),
             "# yes: the demo's library with something of it made out to play, and no Spotify at all. For a".to_string(),
             "# look at the panel before an account is set up, and for screenshots.".to_string(),
             format!("demo = {}", yes(self.demo)),
@@ -215,6 +283,7 @@ fn parse(text: &str) -> (Config, Vec<String>) {
             "volume_up" => key(&mut config.volume_up, &mut unknown),
             "panel" => key(&mut config.panel, &mut unknown),
             "tune_in" => key(&mut config.tune_in, &mut unknown),
+            "search_pause" => config.search_pause = value.parse().ok().map_or(config.search_pause, |pause: u64| pause.clamp(100, 5000)),
             "seek_seconds" => config.seek_seconds = value.parse().ok().filter(|seconds| (1.0..=600.0).contains(seconds)).unwrap_or(config.seek_seconds),
             "volume" => config.volume = value.parse().ok().map_or(config.volume, |volume: f32| volume.clamp(-40.0, 10.0)),
             "subtitles" => config.subtitles = unless_no,
@@ -234,6 +303,33 @@ fn parse(text: &str) -> (Config, Vec<String>) {
             "spotify_gain" => config.spotify_gain = value.parse().ok().map_or(config.spotify_gain, |gain: f32| gain.clamp(-20.0, 10.0)),
             "spotify_logo" => config.spotify_logo = PathBuf::from(value),
             "spotify_app" => config.spotify_app = unless_no,
+            "phone" => config.phone = only_yes,
+            "phone_car" | "phone_foot" => match Place::read(value) {
+                Some(place) if name == "phone_car" => config.phone_car = place,
+                Some(place) => config.phone_foot = place,
+                None => unknown.push(format!("{name} = {value}")),
+            },
+            // Of an earlier build, when the page did not follow the phone: read over.
+            "phone_foot_down" | "phone_look_down" => {}
+            "phone_card" => config.phone_card = only_yes,
+            "phone_track" => config.phone_track = unless_no,
+            // For trying in the game only (not written into the file): auto, all, keys, press.
+            "phone_hold" => {
+                config.phone_hold = match lower.as_str() {
+                    "all" => Hold::All,
+                    "keys" => Hold::Keys,
+                    "press" => Hold::Press,
+                    "none" => Hold::Nothing,
+                    _ => Hold::Auto,
+                }
+            }
+            // For trying in the game only: `no` leaves the hold to the script's own asking, once a tick.
+            "phone_guard" => config.phone_guard = unless_no,
+            "phone_disable" => config.phone_disable = only_yes,
+            "phone_pane" => match Pane::read(value) {
+                Some(pane) => config.phone_pane = pane,
+                None => unknown.push(format!("{name} = {value}")),
+            },
             "other_radios" => config.other_radios = only_yes,
             "demo" => config.demo = only_yes,
             "debug" => config.debug = only_yes,
@@ -249,7 +345,7 @@ mod tests {
 
     #[test]
     fn the_file_written_reads_back_as_itself() {
-        let config = Config { play_pause: keys::SPACE, volume: -3.5, subtitles: false, subtitles_folder: "D:\\Subtitles".into(), debug: true, speaker: "Host".into(), speaker_always: false, speaker_color: "TEAL".into(), spotify: false, spotify_folder: "F:\\Soloist".into(), spotify_volume: 60, spotify_gain: -2.5, other_radios: false, spotify_logo: "D:\\Art\\mine.png".into(), demo: true, spotify_app: false, ..Config::default() };
+        let config = Config { play_pause: keys::SPACE, volume: -3.5, subtitles: false, subtitles_folder: "D:\\Subtitles".into(), debug: true, speaker: "Host".into(), speaker_always: false, speaker_color: "TEAL".into(), spotify: false, spotify_folder: "F:\\Soloist".into(), spotify_volume: 60, spotify_gain: -2.5, other_radios: false, spotify_logo: "D:\\Art\\mine.png".into(), demo: true, spotify_app: false, phone: false, phone_car: Place { x: 0.7, y: 0.5, w: 0.2, h: 0.6, turn: -2.5 }, phone_foot: Place { turn: 12.0, ..Place::FOOT }, phone_card: true, phone_track: false, phone_pane: Pane { middle: [0.0, 0.004, 0.01], right: [0.035, 0.0, 0.0], up: [0.0, 0.0, 0.07] }, ..Config::default() };
         assert_eq!(parse(&config.write()), (config, Vec::new()));
         assert_eq!(parse(&Config::default().write()), (Config::default(), Vec::new()));
     }
@@ -258,6 +354,10 @@ mod tests {
     fn what_cannot_be_read_is_named_and_left_at_its_default() {
         let (config, unknown) = parse("next = Banana\nvolume = 99\n; note\nwhat = this\nback=j");
         assert_eq!(unknown, ["next = Banana", "what = this"]);
+        // A place that is not five sound numbers is named and the built-in one stays.
+        let (places, named) = parse("phone_car = 0.7 0.5 0.2\nphone_foot = 0.4,0.5,0.2,0.6,8\nphone = no\nphone_look_down = -10 -30\nphone_pane = 1 2 3");
+        assert_eq!(named, ["phone_car = 0.7 0.5 0.2", "phone_pane = 1 2 3"]);
+        assert_eq!((places.phone_car, places.phone_foot, places.phone), (Place::CAR, Place { x: 0.4, y: 0.5, w: 0.2, h: 0.6, turn: 8.0 }, false));
         assert_eq!((config.next, config.volume, config.back), (keys::PAGE_DOWN, 10.0, 0x4A));
     }
 }

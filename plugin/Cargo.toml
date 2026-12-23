@@ -1,6 +1,6 @@
 [package]
 name = "spotify_radio"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2024"
 license = "AGPL-3.0-only"
 authors = ["mat.nikola", "the authors of ViceRadio"]
@@ -31,6 +31,18 @@ path = "src/bin/lyrcheck.rs"
 [[bin]]
 name = "uishot"
 path = "src/bin/uishot.rs"
+
+[[bin]]
+name = "phoneshot"
+path = "src/bin/phoneshot.rs"
+
+[[bin]]
+name = "findcheck"
+path = "src/bin/findcheck.rs"
+
+[[bin]]
+name = "playcheck"
+path = "src/bin/playcheck.rs"
 
 [dependencies]
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }

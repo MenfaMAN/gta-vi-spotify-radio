@@ -435,7 +435,7 @@ fn came_back(code: Option<String>, state: Option<&str>, wanted: &str, sent_on: u
     }
 }
 
-fn entry(item: &Value, by: &Value) -> Option<Entry> {
+pub(crate) fn entry(item: &Value, by: &Value) -> Option<Entry> {
     let (image, thumb) = images(&item["images"]);
     Some(Entry { title: item["name"].as_str()?.to_string(), by: by.as_str().unwrap_or_default().to_string(), uri: item["uri"].as_str()?.to_string(), image, thumb, ..Entry::default() })
 }
@@ -459,7 +459,7 @@ fn last_played(plays: &[Value], most: usize) -> Vec<(String, Entry)> {
     from
 }
 
-fn track(item: &Value) -> Option<Entry> {
+pub(crate) fn track(item: &Value) -> Option<Entry> {
     let by = if item["type"].as_str() == Some("episode") { item["show"]["name"].as_str().unwrap_or_default().to_string() } else { artists(item) };
     let (image, thumb) = images(if item["album"]["images"].is_array() { &item["album"]["images"] } else { &item["images"] });
     Some(Entry { seconds: item["duration_ms"].as_f64().unwrap_or(0.0) / 1000.0, image, thumb, ..entry(item, &Value::String(by))? })
@@ -472,7 +472,7 @@ fn episode(item: &Value) -> Option<Entry> {
     Some(Entry { seconds, heard, ..entry(item, &item["release_date"])? })
 }
 
-fn artists(item: &Value) -> String {
+pub(crate) fn artists(item: &Value) -> String {
     item["artists"].as_array().map(|artists| artists.iter().filter_map(|artist| artist["name"].as_str()).collect::<Vec<_>>().join(", ")).unwrap_or_default()
 }
 
@@ -513,6 +513,50 @@ fn base64_url(bytes: &[u8]) -> String {
 
 fn percent(text: &str) -> String {
     text.bytes().map(|byte| if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) { (byte as char).to_string() } else { format!("%{byte:02X}") }).collect()
+}
+
+impl Api {
+    /// What Spotify finds for `words` among `kinds` (as "track,album,playlist,show"), `most` of each: its
+    /// answer as it comes. `search` reads it.
+    pub fn search(&self, words: &str, kinds: &str, most: usize) -> Result<Value, String> {
+        self.get(&format!("/search?q={}&type={kinds}&limit={most}", percent(words)))
+    }
+
+    /// How many songs the listener has liked.
+    pub fn liked_count(&self) -> Result<u64, String> {
+        Ok(self.get("/me/tracks?limit=1")?["total"].as_u64().unwrap_or(0))
+    }
+
+    /// One call to the player's side of the API (how it stands, what comes next, the devices, and the
+    /// commands to it): `method` on `path`, with `body` when there is one. Gives what Spotify says, Null
+    /// when it says nothing (nothing plays; a command was taken). A refusal is given as its status and
+    /// Spotify's reason, as in "404 NO_ACTIVE_DEVICE: Player command failed: No active device found".
+    pub fn player(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, String> {
+        let token = self.token()?;
+        let (address, bearer) = (format!("{API}{path}"), format!("Bearer {token}"));
+        let sent = if method == "GET" {
+            self.agent.get(&address).config().http_status_as_error(false).build().header("Authorization", &bearer).call()
+        } else {
+            let request = if method == "PUT" { self.agent.put(&address) } else { self.agent.post(&address) };
+            let request = request.config().http_status_as_error(false).build().header("Authorization", &bearer);
+            match body {
+                Some(body) => request.header("Content-Type", "application/json").send(body.to_string()),
+                None => request.send_empty(),
+            }
+        };
+        // Where the address is not said: a queued song's name is the listener's own business in a log.
+        let place = path.split('?').next().unwrap_or(path);
+        let mut response = sent.map_err(|error| format!("{place}: {error}"))?;
+        let status = response.status().as_u16();
+        let text = response.body_mut().read_to_string().unwrap_or_default();
+        let said: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+        if (200..300).contains(&status) {
+            return Ok(said);
+        }
+        let error = &said["error"];
+        let reason = error["reason"].as_str().map(|reason| format!("{reason}: ")).unwrap_or_default();
+        Err(format!("{status} {reason}{}", error["message"].as_str().unwrap_or("no reason given")))
+    }
 }
 
 #[cfg(test)]

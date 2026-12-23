@@ -15,11 +15,14 @@ use crate::audio::RATE;
 use crate::keys::{self, Keyboard};
 use crate::paint::clock;
 use crate::covers::Covers;
+use crate::glass::Did;
+use crate::phone::Phone;
 use crate::larp::sprite::Picture;
 use crate::library::{Library, Source};
 use crate::plugin::{FIRST, LINE, RADIO, SPOTIFY_GAIN, SPOTIFY_TUNED};
 use crate::sound::Sound;
 use crate::prefs::{self, Prefs};
+use crate::remote::{Remote, Way};
 use crate::screen::{self, HEIGHT, Hints, Look, Screen, WIDTH};
 use crate::soloist::{App, Link, Now};
 use crate::{folder, larp, subtitles, vicehook};
@@ -34,6 +37,10 @@ const TUNE_FILE: &str = "tune.txt";
 const TITLE_LETTERS: usize = 40;
 /// The rows of the settings that are the account's: the player's and the library's.
 const ACCOUNT_ROWS: usize = 2;
+/// X kept down this long on a song adds it to the queue.
+const QUEUE_HOLD: Duration = Duration::from_millis(600);
+/// The demo's name for the car's own player among its made-up devices.
+const DEMO_DEVICE: &str = "GTA VI car radio";
 
 pub struct Car {
     hash: u32,
@@ -80,6 +87,10 @@ pub struct Car {
     /// What the listener set on the settings, and the file it is kept in.
     prefs: Prefs,
     prefs_file: std::path::PathBuf,
+    /// The app on the game's phone; made when it is first wanted.
+    phone: Option<Phone>,
+    /// The player's side of Spotify: shuffle and repeat, the queue, the devices. Asked on its own thread.
+    remote: Arc<Remote>,
 }
 
 impl Car {
@@ -96,7 +107,20 @@ impl Car {
         library.recent();
         let browser = Browser::on(0, ACCOUNT_ROWS + prefs::ROWS);
         SPOTIFY_GAIN.store(prefs.gain().to_bits(), Ordering::SeqCst);
-        Car { hash, sound, library, covers, browser, screen, pictures: [None; 2], shown: false, repeat: None, subtitles: prefs.episodes() || prefs.songs(), can_say, tuned: false, updated_at: None, named: None, chord: Chord::default(), seen: None, said_until: None, cues: Default::default(), lyrics: crate::lyrics::Lyrics::new(folder::data().join("lyrics"), vicehook::log), awaited: false, line: None, handle: 0, demo: demo.then(|| (crate::demo::first(), Instant::now())), connect, landed: false, stood_in: false, toast: None, prefs, prefs_file }
+        let remote = Arc::new(if demo {
+            // What follows the song the demo makes out to play.
+            let next = crate::demo::lists().into_iter().filter(|(source, _)| matches!(source, Source::Tracks(_))).flat_map(|(_, rows)| rows).skip(1).take(8).collect();
+            Remote::demo(next, DEMO_DEVICE)
+        } else {
+            Remote::new(library.clone(), Some(sound.own().clone()), vicehook::log)
+        });
+        if !demo {
+            let remote = remote.clone();
+            crate::plugin::work(move || remote.run(&crate::plugin::SHUTDOWN));
+        }
+        let mut chord = Chord::default();
+        chord.long = Some(QUEUE_HOLD);
+        Car { hash, sound, library, covers, browser, screen, pictures: [None; 2], shown: false, repeat: None, subtitles: prefs.episodes() || prefs.songs(), can_say, tuned: false, updated_at: None, named: None, chord, seen: None, said_until: None, cues: Default::default(), lyrics: crate::lyrics::Lyrics::new(folder::data().join("lyrics"), vicehook::log), awaited: false, line: None, handle: 0, demo: demo.then(|| (crate::demo::first(), Instant::now())), connect, landed: false, stood_in: false, toast: None, prefs, prefs_file, phone: None, remote }
     }
 
     /// What plays right now: what Spotify says, or in the demo what is made out to play.
@@ -111,7 +135,9 @@ impl Car {
     /// One frame of the game.
     pub fn frame(&mut self, keyboard: &Keyboard, config: &Config) {
         let now = self.now();
-        let wheel_held = keyboard.menu();
+        // With the app on the phone open the d-pad is the app's: the radio menu is not open then.
+        let on_phone = self.on_phone(keyboard, config, &now);
+        let wheel_held = keyboard.menu() && !on_phone;
         if self.updated_at.is_none_or(|at| at.elapsed() >= UPDATE_EVERY) {
             self.updated_at = Some(Instant::now());
             self.update(config, &now, wheel_held);
@@ -133,8 +159,12 @@ impl Car {
                 self.browser.rest(&self.library);
             }
         }
+        // What the player's side is asked while the panel is up; nothing is asked of Spotify on this thread.
+        let own = if self.demo.is_some() { Some(crate::modes::Modes { shuffle: now.shuffle, repeat: Default::default(), can_shuffle: true, can_repeat: true }) } else { self.sound.own().modes() };
+        self.remote.frame(self.way(), shown, self.browser.device.is_some(), &now.uri, if self.demo.is_some() { DEMO_DEVICE } else { &config.spotify_device }, own);
+        self.browser.devices = self.remote.view().devices.len();
         let said = self.act(keyboard, config, wheel_held);
-        let news = self.connect.frame().or_else(|| self.take_news(&now, config));
+        let news = self.connect.frame().or_else(|| self.remote.take_news()).or_else(|| self.take_news(&now, config));
         if let Some(text) = said.or(news) {
             // With the panel up it is said at the panel's foot: the game's subtitle line lies across it.
             if shown && self.screen.is_some() {
@@ -151,10 +181,39 @@ impl Car {
         self.lines(config, &self.now());
     }
 
+    /// Which way shuffle and repeat are read and set: by the Spotify app while that is the sound, by the
+    /// Web API once the library is connected, else over the own player's link.
+    fn way(&self) -> Way {
+        if self.demo.is_some() {
+            Way::Demo
+        } else if self.sound.from() != App::NotUsed {
+            Way::App
+        } else if self.library.api().is_some_and(|api| api.may_play()) {
+            Way::Api
+        } else {
+            Way::Own
+        }
+    }
+
+    /// X was kept down: the song or episode the listener is on is to play after what plays.
+    fn queue_it(&mut self) -> Option<String> {
+        let browser = &self.browser;
+        match crate::queue::song_on(browser, &self.library) {
+            Some(song) => {
+                vicehook::log(&format!("Spotify: queue: asked to add {}", song.title));
+                self.remote.add(&song)
+            }
+            // On a cover, which holds several.
+            None if browser.detail.is_none() && !browser.on_now && browser.chip.is_none() && browser.device.is_none() && browser.tab != SETTINGS => Some("Open it and hold on a song to queue that one".to_string()),
+            None => None,
+        }
+    }
+
     /// Notes whether the car is tuned in to the station and keeps its two lines on the radio menu.
     fn update(&mut self, config: &Config, now: &Now, wheel_held: bool) {
         // Where the sound comes from is chosen anew: the own player may have come up, or gone.
         self.sound.choose();
+        crate::search::configure(config.search_pause, self.demo.is_some());
         if let Some((name, file)) = self.sound.take_cover() {
             self.covers.give(&name, file);
         }
@@ -206,6 +265,9 @@ impl Car {
             Hints { moves: pair(config.back, config.forward), take: keys::label(config.play_pause), back: keys::label(config.panel), hold: Default::default(), track: pair(config.previous, config.next), volume: pair(config.volume_down, config.volume_up), said: String::new() }
         };
         hints.said = self.toast.as_ref().filter(|(_, until)| Instant::now() < *until).map(|(text, _)| text.clone()).unwrap_or_default();
+        // Shuffle shows as Spotify says it stands, wherever it shows.
+        screen.player = self.remote.view();
+        let now = &Now { shuffle: screen.player.modes.map_or(now.shuffle, |modes| modes.shuffle), ..now.clone() };
         // The settings' rows are put together only while they are in view.
         let lines = if self.browser.tab == SETTINGS { screen::lines(&self.connect.rows(&hints.take), &self.prefs) } else { Vec::new() };
         let sprites = screen.panel(&self.browser, &self.library, now, &hints, &lines, Look::of(&self.prefs));
@@ -231,11 +293,62 @@ impl Car {
         }
     }
 
+    /// The app on the game's phone was open at the last frame.
+    pub fn on_the_phone(&self) -> bool {
+        self.phone.as_ref().is_some_and(Phone::is_open)
+    }
+
+    /// The app on the game's phone, for this frame: gives whether it is open.
+    fn on_phone(&mut self, keyboard: &Keyboard, config: &Config, now: &Now) -> bool {
+        if !config.phone {
+            return false;
+        }
+        let phone = self.phone.get_or_insert_with(|| Phone::new(self.covers.clone()));
+        let asked = phone.frame(keyboard, config, &self.library, now, Look::of(&self.prefs), self.tuned);
+        for did in asked {
+            let said = match did {
+                Did::Asked(asked) => self.ask(asked, config),
+                Did::Skip(forward) => {
+                    if self.demo.is_none() {
+                        self.sound.skip(forward);
+                    }
+                    Some((if forward { "Next" } else { "Previous" }).to_string())
+                }
+                Did::Nothing | Did::Leave => None,
+            };
+            if let (Some(said), Some(phone)) = (said, &mut self.phone) {
+                vicehook::log(&format!("Spotify: phone: {said}"));
+                phone.say(said);
+            }
+        }
+        self.on_the_phone()
+    }
+
     /// One press in the library: gives what to tell the listener.
     fn press(&mut self, key: Key, config: &Config) -> Option<String> {
+        let opening = self.browser.device.is_none();
         let asked = self.browser.press(key, &self.library);
-        if let Asked::Setting(row) = asked {
-            return self.set(row);
+        if opening && self.browser.device.is_some() {
+            // The devices open on the one that plays.
+            self.browser.device = Some(self.remote.view().devices.iter().position(|device| device.active).unwrap_or(0));
+        }
+        self.ask(asked, config)
+    }
+
+    /// Does what was asked of the station, in the panel or on the phone: gives what to tell the listener.
+    fn ask(&mut self, asked: Asked, config: &Config) -> Option<String> {
+        if let Asked::Chip(_) | Asked::Device(_) = asked {
+            vicehook::log(&format!("Spotify: panel: {asked:?}"));
+        }
+        // Shuffle is one thing, on its chip and on an opened playlist's button.
+        let asked = if asked == Asked::Chip(crate::modes::SHUFFLE) { Asked::Shuffle } else { asked };
+        match asked {
+            Asked::Setting(row) => return self.set(row),
+            Asked::Chip(_) => return self.remote.step_repeat(),
+            Asked::Device(at) => return self.remote.move_to(at),
+            // Asked of Spotify on the other thread: what it says then comes as news.
+            Asked::Shuffle if self.way() != Way::Demo => return self.remote.flip_shuffle(),
+            _ => {}
         }
         if self.demo.is_some() {
             // Nothing is asked of Spotify: what is made out to play follows the press.
@@ -252,7 +365,7 @@ impl Car {
                     let said = format!("{}  -  {}", if next.paused { "Paused" } else { "Playing" }, place(&next));
                     (next, said)
                 }
-                Asked::Nothing | Asked::Setting(_) => return None,
+                Asked::Nothing | Asked::Setting(_) | Asked::Chip(_) | Asked::Device(_) => return None,
             };
             (*playing, *since) = (next, Instant::now());
             return Some(said);
@@ -277,7 +390,7 @@ impl Car {
                 let paused = self.sound.toggle_pause();
                 Some(format!("{}  -  {}", if paused { "Paused" } else { "Playing" }, place(&self.sound.now())))
             }
-            Asked::Nothing | Asked::Setting(_) => None,
+            Asked::Nothing | Asked::Setting(_) | Asked::Chip(_) | Asked::Device(_) => None,
         }
     }
 
@@ -326,6 +439,9 @@ impl Car {
         let mut said = None;
         for key in keyboard.fresh() {
             let key = *key;
+            if wheel_held && self.types(key, config) {
+                continue;
+            }
             if key == config.previous || key == config.next {
                 said = Some(skip(key == config.next));
             } else if key == config.volume_down || key == config.volume_up {
@@ -361,6 +477,8 @@ impl Car {
                     self.repeat = self.prefs.repeat().map(|(after, _)| (up, Instant::now() + Duration::from_millis(after)));
                     self.press(if up { Key::Next } else { Key::Previous }, config)
                 }
+                Pressed::Hold(keys::PAD_X) => self.queue_it(),
+                Pressed::Hold(_) => None,
                 Pressed::Tap(keys::PAD_X) => self.press(Key::Take, config),
                 Pressed::Tap(_) => self.press(Key::Back, config),
             };
@@ -465,6 +583,17 @@ impl Car {
             LINE.store(0, Ordering::SeqCst);
         }
         self.line = None;
+    }
+
+    /// Someone at a keyboard, on the letters of the search: a key that has no job of its own here types
+    /// its letter, Backspace takes one away, Enter goes down to what was found.
+    fn types(&mut self, key: u32, config: &Config) -> bool {
+        let has_a_job = [config.previous, config.next, config.volume_down, config.volume_up, config.back, config.forward, config.play_pause, config.panel, config.tune_in].contains(&key);
+        let stands_in = config.debug && [keys::SPACE, 0x46, 0x55, 0x4F].contains(&key);
+        if !self.browser.searching() || has_a_job || stands_in {
+            return false;
+        }
+        crate::search::typed(key).is_some_and(|typed| self.browser.search.key(typed, &self.library))
     }
 }
 

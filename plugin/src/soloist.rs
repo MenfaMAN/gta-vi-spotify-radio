@@ -133,6 +133,12 @@ struct Inner {
     shuffle: bool,
     /// What plays can be shuffled (an album or a playlist can, one episode cannot).
     can_shuffle: bool,
+    /// How it repeats, as Soloist names it (`off`, `context`, `track`), and whether that can be set.
+    repeat: String,
+    can_repeat: bool,
+    /// The listener sent what plays to another device: the car does not take it back by itself, until
+    /// they pick the car again or tune in anew.
+    away: bool,
     commands: Vec<Value>,
     /// The listener paused it themselves: it stays paused when they come back.
     held_by_listener: bool,
@@ -243,6 +249,36 @@ impl Soloist {
         let enabled = inner.shuffle;
         inner.commands.push(json!({ "type": "command", "command": "set_shuffle", "enabled": enabled }));
         Some(enabled)
+    }
+
+    /// The listener sent what plays to another device (`away`), or wants it back in the car. While it is
+    /// away the station does not take the account's playback over, as it otherwise does whenever the
+    /// listener's own radio is on it.
+    pub fn let_go(&self, away: bool) {
+        self.inner().away = away;
+    }
+
+    pub fn away(&self) -> bool {
+        self.inner().away
+    }
+
+    /// How shuffle and repeat stand, as the player itself last said; None until it said anything.
+    pub fn modes(&self) -> Option<crate::modes::Modes> {
+        let inner = self.inner();
+        (!inner.status.is_empty()).then(|| crate::modes::Modes { shuffle: inner.shuffle, repeat: crate::modes::Repeat::from_api(&inner.repeat).unwrap_or_default(), can_shuffle: inner.can_shuffle, can_repeat: inner.can_repeat })
+    }
+
+    /// Asks the player for shuffle on or off. What `modes` gives changes only once the player says so.
+    pub fn set_shuffle(&self, on: bool) {
+        self.inner().commands.push(json!({ "type": "command", "command": "set_shuffle", "enabled": on }));
+    }
+
+    /// Asks the player for another way of repeating: its two switches, the one to be off first.
+    pub fn set_repeat(&self, repeat: crate::modes::Repeat) {
+        use crate::modes::Repeat;
+        let switch = |name: &str, on: bool| json!({ "type": "command", "command": name, "enabled": on });
+        let (first, second) = if repeat == Repeat::One { (switch("set_repeat_context", false), switch("set_repeat_track", true)) } else { (switch("set_repeat_track", false), switch("set_repeat_context", repeat == Repeat::All)) };
+        self.inner().commands.extend([first, second]);
     }
 
     /// Starts `uri` (a track, episode, album, playlist or show) on this device.
@@ -418,6 +454,7 @@ impl Soloist {
         let mut asked_at: Option<Instant> = None;
         let mut volume_asked_at: Option<Instant> = None;
         let mut left_at: Option<Instant> = None;
+        let mut unheard_at: Option<Instant> = None;
         let mut paused_by_us = true;
         let mut started_own = false;
         let mut flow_at = Instant::now();
@@ -460,6 +497,14 @@ impl Soloist {
                 // Another radio than the listener's own plays what the device plays, but does not take
                 // the account's playback over from wherever else it is: only their own radio does.
                 let own = inner.sound.own();
+                // Sent to another device by the listener, it stays there until the station was left for
+                // a moment: tuning in anew takes it over, as ever.
+                if listening {
+                    unheard_at = None;
+                } else if unheard_at.get_or_insert_with(Instant::now).elapsed() >= LEFT_AFTER && inner.away {
+                    inner.away = false;
+                    (self.log)("Spotify: the station was left: the next tuning in takes what plays back into the car");
+                }
                 if flow_at.elapsed() >= FLOW_EVERY {
                     flow_at = Instant::now();
                     let flow = inner.sound.take_flow();
@@ -473,7 +518,7 @@ impl Soloist {
                 }
                 if inner.logged_in && listening {
                     left_at = None;
-                    if !inner.active && own && may_ask {
+                    if !inner.active && own && may_ask && !inner.away {
                         asked_at = Some(Instant::now());
                         send.push(command("activate"));
                         if !inner.held_by_listener {
@@ -581,6 +626,10 @@ impl Soloist {
                 }
                 if let Some(actions) = event["available_actions"].as_object() {
                     inner.can_shuffle = actions.contains_key("shuffle");
+                    inner.can_repeat = actions.contains_key("set_repeat");
+                }
+                if let Some(repeat) = event["options"]["repeat"].as_str() {
+                    inner.repeat = repeat.to_string();
                 }
                 if let Some(shuffle) = event["options"]["shuffle"].as_bool() {
                     inner.shuffle = shuffle;
@@ -695,6 +744,35 @@ impl Drop for Job {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shuffle_and_repeat_are_what_the_player_says_and_are_asked_for_by_its_two_switches() {
+        use crate::modes::{Modes, Repeat};
+        let settings = Settings { folder: Default::default(), device: String::new(), start: String::new(), volume: 80, log_file: Default::default() };
+        let soloist = Soloist::new(settings, |_| {});
+        // Until the player said anything, nothing is known.
+        assert_eq!(soloist.modes(), None);
+        soloist.heard_from(r#"{"type": "playback_state", "status": "playing", "options": {"shuffle": true, "repeat": "context"}, "available_actions": {"shuffle": {}, "set_repeat": {}, "pause": {}}}"#);
+        assert_eq!(soloist.modes(), Some(Modes { shuffle: true, repeat: Repeat::All, can_shuffle: true, can_repeat: true }));
+        // Asking changes nothing by itself: only what the player says next does.
+        soloist.set_shuffle(false);
+        soloist.set_repeat(Repeat::One);
+        soloist.set_repeat(Repeat::Off);
+        assert_eq!(soloist.modes().map(|modes| (modes.shuffle, modes.repeat)), Some((true, Repeat::All)));
+        let asked: Vec<(String, bool)> = soloist.inner().commands.iter().map(|command| (command["command"].as_str().unwrap_or_default().to_string(), command["enabled"].as_bool().unwrap_or(false))).collect();
+        let named: Vec<(&str, bool)> = asked.iter().map(|(name, on)| (name.as_str(), *on)).collect();
+        assert_eq!(named, [("set_shuffle", false), ("set_repeat_context", false), ("set_repeat_track", true), ("set_repeat_track", false), ("set_repeat_context", false)]);
+        soloist.heard_from(r#"{"type": "options_changed", "options": {"shuffle": false, "repeat": "track"}}"#);
+        assert_eq!(soloist.modes().map(|modes| (modes.shuffle, modes.repeat)), Some((false, Repeat::One)));
+        // Sent to another device, it is let go of until picked again.
+        assert!(!soloist.away());
+        soloist.let_go(true);
+        assert!(soloist.away());
+        soloist.let_go(false);
+        // An episode: neither can be set.
+        soloist.heard_from(r#"{"type": "playback_state", "status": "paused", "options": {"shuffle": false, "repeat": "off"}, "available_actions": {"play": {}}}"#);
+        assert_eq!(soloist.modes(), Some(Modes { shuffle: false, repeat: Repeat::Off, can_shuffle: false, can_repeat: false }));
+    }
 
     #[test]
     fn a_track_is_by_its_artists_and_an_episode_by_its_show() {

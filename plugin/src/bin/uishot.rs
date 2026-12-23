@@ -9,6 +9,10 @@
 //!                                                    up: the Spotify app on the PC is the sound
 //!   uishot lite <covers folder> <backdrop.png> <out folder> real   the same, with what the Spotify app
 //!                                                    on this PC plays right now and its own cover
+//!   uishot player <covers folder> <backdrop.png> <out folder>    the player's side: shuffle and repeat,
+//!                                                    what comes next, the devices, in every state
+//!   uishot player <covers folder> <backdrop.png> <out folder> <login file>   the same pages with what
+//!                                                    Spotify says right now for that login (read only)
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -34,10 +38,12 @@ fn main() {
         eprintln!("usage: uishot <login file, or the word demo> <covers folder> <backdrop.png> <out folder>");
         std::process::exit(1);
     }
-    let demo = args[1] == "demo";
+    // The player's pages are shown over the demo's library, or with a login over the listener's own.
+    let player = args[1] == "player";
+    let demo = args[1] == "demo" || (player && args.len() == 5);
     // The lite pages are those of someone with no login: a login file that is not there.
     let lite = args[1] == "lite";
-    let library = Arc::new(if demo { Library::with(&spotify_radio::demo::lists()) } else { Library::new(Path::new(if lite { "no login" } else { &args[1] }), |text| println!("{text}")) });
+    let library = Arc::new(if demo { Library::with(&spotify_radio::demo::lists()) } else { Library::new(Path::new(if lite { "no login" } else if player { &args[5] } else { &args[1] }), |text| println!("{text}")) });
     let covers = Arc::new(Covers::new(args[2].clone().into()));
     for _ in 0..4 {
         let covers = covers.clone();
@@ -143,6 +149,175 @@ fn main() {
     let pad = Hints::pad();
     let keyboard = Hints { moves: [",".into(), ".".into()], take: "P".into(), back: "F8".into(), hold: Default::default(), track: ["PgUp".into(), "PgDn".into()], volume: ["[".into(), "]".into()], said: String::new() };
 
+    if let Some(words) = args.get(5).and_then(|word| word.strip_prefix("search")) {
+        // The search, state by state, and the liked songs: `search` alone looks for "the", `search:<words>` for those.
+        use spotify_radio::browse::{PLAYLISTS, SEARCH};
+        use spotify_radio::search::{self, Cell, State};
+        let words = words.strip_prefix(':').unwrap_or("the").to_lowercase();
+        search::configure(300, demo);
+        let type_in = |browser: &mut Browser, text: &str| {
+            for letter in text.chars() {
+                let wanted = if letter == ' ' { Cell::Space } else { Cell::Letter(letter) };
+                for _ in 0..search::CELLS {
+                    if search::cell(browser.search.cell) != wanted {
+                        browser.press(Key::Next, &library);
+                    }
+                }
+                browser.press(Key::Take, &library);
+            }
+        };
+        let shoot = |name: &str, screen: &mut Screen, browser: &Browser, hints: &Hints, wait: bool| {
+            // The answer first, then its covers.
+            let asked = Instant::now();
+            while wait && browser.search.found(&library).1 == State::Looking && asked.elapsed() < Duration::from_secs(20) {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            let sprites = if wait { settle(screen, &|screen| screen.panel(browser, &library, &playing, hints, &connected, Look::of(&prefs))) } else { screen.panel(browser, &library, &playing, hints, &connected, Look::of(&prefs)) };
+            save(name, screen, &sprites);
+        };
+        let mut browser = Browser::on(SEARCH, connected.len());
+        browser.press(Key::Next, &library);
+        shoot("s1-search-nothing-typed", &mut screen, &browser, &pad, true);
+        let (first, rest) = words.split_at(1);
+        type_in(&mut browser, first);
+        shoot("s2-one-letter", &mut screen, &browser, &pad, true);
+        type_in(&mut browser, rest);
+        shoot("s3-just-typed-searching", &mut screen, &browser, &pad, false);
+        shoot("s4-found", &mut screen, &browser, &pad, true);
+        let (found, state) = browser.search.found(&library);
+        println!("search for {words:?}: {state:?}, {:?} of songs, albums, playlists, podcasts", found.kinds.each_ref().map(Vec::len));
+        // Down the nearest arrow into what was found, along it, and one of it opened.
+        while search::cell(browser.search.cell) != Cell::Down {
+            browser.press(Key::Next, &library);
+        }
+        shoot("s5-on-the-arrow", &mut screen, &browser, &pad, true);
+        browser.press(Key::Take, &library);
+        shoot("s6-in-what-was-found", &mut screen, &browser, &pad, true);
+        for _ in 0..5 {
+            browser.press(Key::Next, &library);
+        }
+        shoot("s7-further-along", &mut screen, &browser, &pad, true);
+        let other = found.places().iter().position(|(column, _)| *column != 0).unwrap_or(0);
+        browser.search.at = other;
+        shoot("s8-on-something-to-open", &mut screen, &browser, &pad, true);
+        browser.press(Key::Take, &library);
+        shoot("s9-opened", &mut screen, &browser, &pad, true);
+        browser.press(Key::Back, &library);
+        browser.press(Key::Back, &library);
+        shoot("s10-back-on-the-letters-keyboard", &mut screen, &browser, &keyboard, true);
+        // Words Spotify has nothing for; and the menu opened again later, the words still there.
+        let mut nothing = Browser::on(SEARCH, connected.len());
+        nothing.press(Key::Next, &library);
+        type_in(&mut nothing, "zzqxj");
+        shoot("s11-nothing-found", &mut screen, &nothing, &pad, true);
+        browser.rest(&library);
+        shoot("s12-opened-again-on-what-plays", &mut screen, &browser, &pad, true);
+        // Someone with no library connected.
+        search::configure(300, false);
+        let nobody = Arc::new(Library::new(Path::new("no login"), |_| {}));
+        let mut asking = Browser::on(SEARCH, connected.len());
+        asking.press(Key::Next, &nobody);
+        let sprites = settle(&mut screen, &|screen| screen.panel(&asking, &nobody, &playing, &pad, &connected, Look::of(&prefs)));
+        save("s13-no-library", &screen, &sprites);
+        search::configure(300, demo);
+        // The liked songs: first among the playlists, opened, and a song of them.
+        let mut liked = Browser::on(PLAYLISTS, connected.len());
+        liked.press(Key::Next, &library);
+        shoot("l1-liked-songs-first-among-playlists", &mut screen, &liked, &pad, true);
+        liked.press(Key::Take, &library);
+        shoot("l2-liked-songs-opened", &mut screen, &liked, &pad, true);
+        for _ in 0..5 {
+            liked.press(Key::Next, &library);
+        }
+        shoot("l3-on-a-liked-song", &mut screen, &liked, &pad, true);
+        let mut home = Browser::on(spotify_radio::browse::HOME, connected.len());
+        for _ in 0..12 {
+            home.press(Key::Next, &library);
+        }
+        shoot("l4-home-your-playlists", &mut screen, &home, &pad, true);
+        STOP.store(true, Ordering::SeqCst);
+        return;
+    }
+    if player {
+        use spotify_radio::devices::Device;
+        use spotify_radio::modes::{CHIPS, DEVICES, Modes, REPEAT, Repeat, SHUFFLE};
+        use spotify_radio::remote::{Check, Needs, View, Way};
+        const CAR: &str = "GTA VI car radio";
+        let set = |shuffle: bool, repeat: Repeat| Some(Modes { shuffle, repeat, can_shuffle: true, can_repeat: true });
+        let on_chip = |chip: usize| {
+            let mut browser = Browser::on(spotify_radio::browse::HOME, connected.len());
+            (browser.chip, browser.on_now) = (Some(chip), false);
+            browser
+        };
+        let on_device = |at: usize, of: usize| {
+            let mut browser = on_chip(DEVICES);
+            (browser.device, browser.devices) = (Some(at), of);
+            browser
+        };
+        let home = Browser::on(spotify_radio::browse::HOME, connected.len());
+        let mut shot = |name: &str, browser: &Browser, library: &Library, now: &Now, hints: &Hints, view: &View| {
+            screen.player = Arc::new(view.clone());
+            let sprites = settle(&mut screen, &|screen| screen.panel(browser, library, now, hints, &connected, Look::of(&prefs)));
+            save(name, &screen, &sprites);
+        };
+        let said = |text: &str| Hints { said: text.into(), ..Hints::pad() };
+        if !demo {
+            // What Spotify says right now, read as the panel reads it; nothing is changed.
+            let mut check = Check::new(library.clone(), None, Way::Api, CAR, |text| println!("{text}"));
+            let view = check.look();
+            println!("read from Spotify: shuffle and repeat {:?}; {} next; {} devices; plays elsewhere: {}", view.modes.map(|modes| (modes.shuffle, modes.repeat)), view.queue.len(), view.devices.len(), view.elsewhere.is_some());
+            shot("r1-real-next-up", &home, &library, &playing, &pad, &view);
+            shot("r2-real-devices", &on_device(view.devices.iter().position(|device| device.active).unwrap_or(0), view.devices.len()), &library, &playing, &pad, &view);
+            STOP.store(true, Ordering::SeqCst);
+            return;
+        }
+        let songs: Vec<_> = spotify_radio::demo::lists().into_iter().filter(|(source, _)| matches!(source, Source::Tracks(_))).flat_map(|(_, rows)| rows).collect();
+        let device = |name: &str, kind: &str, active: bool| Device { id: name.into(), name: name.into(), kind: kind.into(), active, restricted: false, ours: name == CAR };
+        let devices = |playing_on: &str| vec![device(CAR, "Speaker", playing_on == CAR), device("Kitchen", "Speaker", playing_on == "Kitchen"), device("Living room TV", "TV", false), device("My phone", "Smartphone", playing_on == "My phone"), device("This PC", "Computer", false)];
+        let base = View { version: 1, modes: set(false, Repeat::Off), needs: Needs::Nothing, queue: songs.iter().skip(1).take(9).cloned().collect(), queue_known: true, devices: devices(CAR), devices_known: true, elsewhere: None };
+        shot("p01-chips-and-next-up", &home, &library, &playing, &pad, &base);
+        shot("p02-on-devices-chip", &on_chip(CHIPS - 1), &library, &playing, &pad, &base);
+        shot("p03-shuffle-on", &on_chip(SHUFFLE), &library, &playing, &said("Shuffle on"), &View { modes: set(true, Repeat::Off), ..base.clone() });
+        shot("p04-repeat-all", &on_chip(REPEAT), &library, &playing, &said("Repeat all"), &View { modes: set(true, Repeat::All), ..base.clone() });
+        shot("p05-repeat-one", &on_chip(REPEAT), &library, &playing, &pad, &View { modes: set(false, Repeat::One), ..base.clone() });
+        shot("p06-devices", &on_device(0, 5), &library, &playing, &pad, &base);
+        let moved = View { devices: devices("My phone"), elsewhere: Some("My phone".into()), ..base.clone() };
+        shot("p07-devices-moved-to-the-phone", &on_device(3, 5), &library, &playing, &said("Playing on My phone"), &moved);
+        shot("p08-playing-elsewhere", &home, &library, &playing, &pad, &moved);
+        // On a song of an opened playlist: the long press is offered at the foot, and then said.
+        let mut browser = Browser::on(spotify_radio::browse::PLAYLISTS, connected.len());
+        browser.press(Key::Next, &library);
+        browser.press(Key::Take, &library);
+        settle(&mut screen, &|screen| screen.panel(&browser, &library, &playing, &pad, &connected, Look::of(&prefs)));
+        for _ in 0..4 {
+            browser.press(Key::Next, &library);
+        }
+        let mut shot = |name: &str, browser: &Browser, library: &Library, now: &Now, hints: &Hints, view: &View| {
+            screen.player = Arc::new(view.clone());
+            let sprites = settle(&mut screen, &|screen| screen.panel(browser, library, now, hints, &connected, Look::of(&prefs)));
+            save(name, &screen, &sprites);
+        };
+        shot("p09-on-a-song-hold-to-queue", &browser, &library, &playing, &pad, &base);
+        let song = spotify_radio::queue::song_on(&browser, &library).expect("on a song");
+        let added = View { queue: std::iter::once(song.clone()).chain(base.queue.iter().cloned()).collect(), ..base.clone() };
+        shot("p10-added-to-the-queue", &browser, &library, &playing, &said(&format!("Added to the queue: {}", song.title)), &added);
+        shot("p11-on-a-song-keyboard", &browser, &library, &playing, &keyboard, &base);
+        // Someone who has set nothing up: the Spotify app says how it shuffles and repeats; the queue and
+        // the devices say what they need.
+        let nobody = Library::new(Path::new("no login"), |_| {});
+        let from_app = Now { album: "Currents".into(), app: App::Open, ..spotify_radio::demo::first() };
+        let lite = View { version: 1, modes: Some(Modes { shuffle: true, repeat: Repeat::All, can_shuffle: true, can_repeat: true }), needs: Needs::Login, ..View::default() };
+        shot("p12-nothing-set-up", &on_chip(REPEAT), &nobody, &from_app, &said("Repeat all"), &lite);
+        shot("p13-nothing-set-up-devices", &on_device(0, 0), &nobody, &from_app, &pad, &lite);
+        shot("p14-older-login", &on_device(0, 0), &library, &playing, &pad, &View { needs: Needs::Again, ..base.clone() });
+        // The own player without the library: it says itself how it shuffles and repeats.
+        shot("p15-own-player-no-library", &on_chip(SHUFFLE), &nobody, &playing, &pad, &View { version: 1, modes: set(true, Repeat::One), needs: Needs::Login, ..View::default() });
+        // Nothing plays: Spotify says nothing of shuffle and repeat, and nothing is queued.
+        shot("p16-nothing-playing", &on_chip(SHUFFLE), &library, &Now::default(), &said("Nothing is playing on Spotify to set shuffle for"), &View { modes: None, queue: Vec::new(), ..base.clone() });
+        shot("p17-devices-none-listed", &on_device(0, 0), &library, &playing, &pad, &View { devices: Vec::new(), ..base.clone() });
+        STOP.store(true, Ordering::SeqCst);
+        return;
+    }
     if let Some(walk) = args.get(5) {
         let mut playing = playing;
         let sprites = settle(&mut screen, &|screen| screen.panel(&browser, &library, &playing, &pad, &connected, Look::of(&prefs)));
@@ -159,7 +334,7 @@ fn main() {
                 Asked::Shuffle => playing.shuffle = !playing.shuffle,
                 Asked::Pause => playing.paused = !playing.paused,
                 Asked::Setting(row) => drop(row.checked_sub(2).and_then(|row| prefs.step(row))),
-                Asked::Nothing => {}
+                Asked::Nothing | Asked::Chip(_) | Asked::Device(_) => {}
             }
             let lines = screen::lines(&account(Player::Ready, Login::Connected("you".into()), "X"), &prefs);
             let sprites = settle(&mut screen, &|screen| screen.panel(&browser, &library, &playing, &pad, &lines, Look::of(&prefs)));

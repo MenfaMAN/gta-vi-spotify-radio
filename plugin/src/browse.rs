@@ -4,9 +4,10 @@
 //! and Shuffle buttons, then its songs or episodes. Nothing is drawn here: `screen` paints this.
 
 use crate::library::{Library, Source};
+use crate::search::{Did, What};
 use crate::webapi::{Entry, LIKED};
 
-pub const TABS: [&str; 5] = ["Home", "Playlists", "Podcasts", "Albums", "Settings"];
+pub const TABS: [&str; 6] = ["Home", "Playlists", "Podcasts", "Albums", "Settings", "Search"];
 /// The first kind is a page as Spotify's own Home is: what was played lately, then shelves of the library.
 pub const HOME: usize = 0;
 pub const PLAYLISTS: usize = 1;
@@ -21,6 +22,8 @@ pub const COLUMNS: usize = 5;
 pub const GRID_ROWS: usize = 2;
 pub const LIST_ROWS: usize = 7;
 pub const BUTTONS: usize = 2;
+/// Looking for something on all of Spotify: `search` holds what is typed and found.
+pub const SEARCH: usize = 5;
 
 /// A part of Home: the tiles at its top (they have no title), or a titled row of covers.
 #[derive(Debug, Clone, PartialEq)]
@@ -119,6 +122,10 @@ pub enum Asked {
     Pause,
     /// The row of the settings with this number was taken.
     Setting(usize),
+    /// A chip above what is playing was taken: shuffle (0) or repeat (1). See `modes`.
+    Chip(usize),
+    /// The device with this number was taken on the devices' page.
+    Device(usize),
 }
 
 pub struct Browser {
@@ -132,11 +139,18 @@ pub struct Browser {
     /// The row the listener is on in the settings, and how many rows those have.
     pub setting: usize,
     pub settings: usize,
+    /// What is being looked for, on the kind for that.
+    pub search: crate::search::Search,
+    /// On a chip above what is playing (shuffle, repeat, devices) instead of anywhere else.
+    pub chip: Option<usize>,
+    /// The devices' page is open, on the device with this number; and how many devices there are.
+    pub device: Option<usize>,
+    pub devices: usize,
 }
 
 impl Default for Browser {
     fn default() -> Browser {
-        Browser { tab: 0, on_now: true, at: [0; TABS.len()], first_row: [0; TABS.len()], detail: None, setting: 0, settings: 0 }
+        Browser { tab: 0, on_now: true, at: [0; TABS.len()], first_row: [0; TABS.len()], detail: None, setting: 0, settings: 0, search: Default::default(), chip: None, device: None, devices: 0 }
     }
 }
 
@@ -150,6 +164,7 @@ impl Browser {
     /// pauses, as it always did. Where they were in the library is kept.
     pub fn rest(&mut self, library: &Library) {
         self.on_now = true;
+        (self.chip, self.device) = (None, None);
         if self.tab == HOME {
             home(library);
         } else if let Some(source) = self.source() {
@@ -168,7 +183,10 @@ impl Browser {
 
     /// What the button that goes back does here: leaves what is open, or shows the next kind.
     pub fn back_goes_to(&self) -> &'static str {
-        if self.detail.is_some() { "Back" } else { TABS[(self.tab + 1) % TABS.len()] }
+        if let Some(word) = self.search.back_word().filter(|_| self.searching()) {
+            return word;
+        }
+        if self.detail.is_some() || self.device.is_some() { "Back" } else { TABS[(self.tab + 1) % TABS.len()] }
     }
 
     /// The list the kind in view is read from; the settings have none.
@@ -194,11 +212,42 @@ impl Browser {
         cards
     }
 
+    /// On the letters of the search or on what it found: the presses are `search`'s.
+    pub fn searching(&self) -> bool {
+        self.tab == SEARCH && self.detail.is_none() && !self.on_now
+    }
+
     pub fn press(&mut self, key: Key, library: &Library) -> Asked {
+        // The chips above what is playing and the devices' page come first: see `modes::press`.
+        if let Some(asked) = crate::modes::press(self, key) {
+            return asked;
+        }
+        if self.searching() {
+            match self.search.press(key, library) {
+                Did::Nothing => return Asked::Nothing,
+                Did::Play(hit) => return Asked::Play { uri: hit.entry.uri, context: hit.inside, title: hit.entry.title },
+                Did::Open(hit) => {
+                    let kind = match hit.what {
+                        What::Show => Kind::Show,
+                        What::Album => Kind::Album,
+                        _ => Kind::Playlist,
+                    };
+                    let source = if kind == Kind::Show { Source::Episodes(hit.entry.uri.clone()) } else { Source::Tracks(hit.entry.uri.clone()) };
+                    library.get(&source);
+                    self.detail = Some(Detail { kind, head: hit.entry, source, at: 0, first: 0, button: (kind != Kind::Show).then_some(0) });
+                    return Asked::Nothing;
+                }
+                // Nothing typed: the button that goes back goes on to the next kind, as below.
+                Did::Left => {}
+            }
+        }
         if key == Key::Back {
             if self.detail.take().is_none() {
                 self.tab = (self.tab + 1) % TABS.len();
                 self.on_now = self.on_now && self.tab != SETTINGS && self.cards(library).is_empty();
+                if self.tab == SEARCH {
+                    self.on_now = self.search.arrive();
+                }
             }
             return Asked::Nothing;
         }
@@ -206,7 +255,7 @@ impl Browser {
         if self.on_now {
             match key {
                 Key::Take => return Asked::Pause,
-                Key::Next => self.on_now = self.detail.is_none() && cards.is_empty() && (self.tab != SETTINGS || self.settings == 0),
+                Key::Next => self.on_now = self.detail.is_none() && cards.is_empty() && (self.tab != SETTINGS || self.settings == 0) && self.tab != SEARCH,
                 _ => {}
             }
             return Asked::Nothing;
@@ -279,8 +328,11 @@ mod tests {
         let library = Library::with(&[(Source::Playlists, entries("playlist", 23)), (Source::Shows, entries("show", 2)), (Source::Albums, vec![])]);
         let mut browser = Browser::on(PLAYLISTS, 0);
         assert_eq!(browser.press(Key::Take, &library), Asked::Pause);
+        // Back from what is playing are the chips above it; on from them, what is playing again.
         browser.press(Key::Previous, &library);
-        assert!(browser.on_now);
+        assert_eq!((browser.on_now, browser.chip), (false, Some(crate::modes::DEVICES)));
+        browser.press(Key::Next, &library);
+        assert!(browser.on_now && browser.chip.is_none());
         browser.press(Key::Next, &library);
         assert_eq!((browser.on_now, browser.at(), browser.first_row()), (false, 0, 0));
         for _ in 0..12 {
@@ -303,7 +355,10 @@ mod tests {
         browser.press(Key::Back, &library);
         assert_eq!((browser.tab, browser.on_now, browser.back_goes_to()), (3, false, "Settings"));
         browser.press(Key::Back, &library);
-        assert_eq!((browser.tab, browser.back_goes_to()), (SETTINGS, "Home"));
+        assert_eq!((browser.tab, browser.back_goes_to()), (SETTINGS, "Search"));
+        // With nothing typed the search is passed through like any kind.
+        browser.press(Key::Back, &library);
+        assert_eq!((browser.tab, browser.on_now, browser.back_goes_to()), (SEARCH, false, "Home"));
         browser.press(Key::Back, &library);
         assert_eq!((browser.tab, browser.back_goes_to()), (HOME, "Playlists"));
     }
@@ -368,6 +423,7 @@ mod tests {
         browser.rest(&library);
         browser.press(Key::Next, &library);
         assert_eq!((browser.on_now, browser.setting), (false, 1));
+        browser.press(Key::Back, &library);
         browser.press(Key::Back, &library);
         assert_eq!((browser.tab, browser.on_now), (0, false));
     }

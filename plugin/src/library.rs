@@ -65,7 +65,8 @@ impl Library {
         Library { api: Mutex::new(api.map(Arc::new)), lists: Mutex::default(), jobs: Mutex::default(), not_started: Mutex::default(), version: AtomicU32::new(0), log }
     }
 
-    fn api(&self) -> Option<Arc<Api>> {
+    /// The login, for those who ask Spotify other things than lists.
+    pub fn api(&self) -> Option<Arc<Api>> {
         self.api.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
     }
 
@@ -118,7 +119,14 @@ impl Library {
 
     /// The liked songs as something to play and to list.
     pub fn liked_songs(&self) -> Option<String> {
-        self.api()?.liked_songs()
+        match self.api() {
+            Some(api) => api.liked_songs(),
+            // A library kept here (the demo's) has them when it has their list.
+            None => self.lists().keys().find_map(|source| match source {
+                Source::Tracks(of) if of.ends_with(":collection") => Some(of.clone()),
+                _ => None,
+            }),
+        }
     }
 
     /// The list as far as it is known, asking for it when it is not there or old.
@@ -187,10 +195,12 @@ impl Library {
             Source::Episodes(show) => api.episodes(show, |mut page| {
                 fresh.rows.append(&mut page);
                 self.set(source, fresh.clone());
+                self.play_waiting(api);
             }),
             Source::Tracks(of) => api.tracks(of, |mut page| {
                 fresh.rows.append(&mut page);
                 self.set(source, fresh.clone());
+                self.play_waiting(api);
             }),
         };
         match fetched {
@@ -214,6 +224,24 @@ impl Library {
 
     fn jobs(&self) -> MutexGuard<'_, VecDeque<Job>> {
         self.jobs.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// What was picked while a long list is still arriving (the liked songs come in many pages) is started
+    /// between its pages, not after its last.
+    fn play_waiting(&self, api: &Api) {
+        loop {
+            let next = {
+                let mut jobs = self.jobs();
+                if matches!(jobs.front(), Some(Job::Play { .. })) { jobs.pop_front() } else { None }
+            };
+            let Some(Job::Play { context, uri, device }) = next else {
+                return;
+            };
+            if let Err(error) = api.play_in(&context, &uri, &device) {
+                (self.log)(&format!("Spotify: could not start it inside {context}: {error}"));
+                self.not_started.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(uri);
+            }
+        }
     }
 
     /// A library with these lists and no Spotify behind it, for tests and previews.

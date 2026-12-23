@@ -144,7 +144,7 @@ def shot(path, width=None):
     from PIL import ImageGrab
     # SHOT_GAME: the game's picture alone, not the rest of the screen.
     hwnd = game_window() if os.environ.get("SHOT_GAME") else None
-    image = ImageGrab.grab(bbox=client_box(hwnd) if hwnd else None, all_screens=False)
+    image = ImageGrab.grab(bbox=client_box(hwnd) if hwnd else None, all_screens=bool(hwnd))
     if image.width > width:
         image = image.resize((width, round(image.height * width / image.width)))
     image.save(path)

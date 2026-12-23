@@ -105,6 +105,16 @@ Or do it yourself: [Install](#install) above is a zip to unpack, and
   covers; open one for its songs or episodes, with Play and Shuffle. A now-playing card with cover,
   progress and time sits next to it. It appears by itself when the menu is on the station and goes away
   with it.
+- **Search.** A kind of its own in the same panel: a strip of letters walked with the triggers, and
+  what Spotify finds under it as covers (songs, albums, playlists, podcasts), to play or open.
+- **Shuffle, repeat, the queue and your devices.** Three chips above the cover flip shuffle and repeat
+  and open the devices of your account, to move the music to another one and back to the car. What
+  comes next is shown under what is playing, and a held `X` on a song adds it to the queue.
+- **A Spotify app on the game's phone (an early look, off as it comes).** A tile on the phone's home
+  screen opens a page on its glass with what plays and your Home, in the car and on foot. The tile
+  is added through VISE: no changed runner. Switch it on with `phone = yes` in
+  `plugins\spotify_radio.ini`. Known for now: the page does not yet stay exactly on the glass while
+  the phone moves, and it was tried with the keyboard only.
 - **Podcasts, with what you have heard.** Your saved shows and their episodes, newest first, each with
   its length and how far you got.
 - **Lyrics for songs.** The words of the song that plays, line by line in time with it, on the
@@ -152,11 +162,14 @@ All of this is while the radio menu is held open on the station (D-pad Left).
 | --- | --- | --- |
 | `LT` `RT` | `,` `.` | Move the highlight (hold a trigger to keep moving) |
 | `X` | `P` | Open or play what is highlighted; on the now-playing card: pause |
-| `Y` | `Home` | Back; on the grid: next kind (Home, Playlists, Podcasts, Albums, Settings) |
+| `Y` | `Home` | Back; on the grid: next kind (Home, Playlists, Podcasts, Albums, Settings, Search) |
+| hold `X` on a song | | Add it to the queue |
 | hold `X` + `LT` `RT` | `PageUp` `PageDown` | Previous / next track |
 | hold `Y` + `LT` `RT` | `[` `]` | Volume |
 
 Each time the menu opens the highlight is on the now-playing card, so a quick `X` always pauses.
+`LT` from there walks into the chips above the cover (Devices, Repeat, Shuffle); `X` flips the one you
+are on, or opens the devices.
 
 With the menu closed the keyboard still works while the station is on: `P` pauses, `,` `.` move ten
 seconds, and `End` tunes the car you sit in to the station without the menu. Every key can be changed in

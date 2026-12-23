@@ -16,6 +16,8 @@ use crate::webapi::Entry;
 
 /// What a drawn cover's address starts with; a number follows, and the cover is drawn from it.
 pub const COVER: &str = "demo:";
+/// The demo's liked songs, as something to open and to play.
+pub const LIKED: &str = "demo:user:you:collection";
 /// Between the addresses of the four covers that make a playlist's.
 pub const AND: char = '|';
 /// The side of a cover as the catalogue's address names it, and of the smaller one for lists and quarters.
@@ -124,7 +126,10 @@ pub fn lists() -> Vec<(Source, Vec<Entry>)> {
     }
     // What the demo's listener played lately: records and playlists by turns.
     let recent: Vec<Entry> = albums.iter().zip(playlists.iter().skip(2)).flat_map(|(album, playlist)| [album.clone(), playlist.clone()]).take(11).collect();
-    lists.extend([(Source::Recent, recent), (Source::Playlists, playlists), (Source::Albums, albums), (Source::Shows, shows)]);
+    // The demo's listener liked a song or two of every record.
+    let of_records = lists.iter().filter(|(source, _)| matches!(source, Source::Tracks(of) if of.contains(":album:")));
+    let liked: Vec<Entry> = of_records.flat_map(|(_, rows)| rows.iter().skip(1).step_by(4).take(2)).enumerate().map(|(number, song)| Entry { uri: format!("{LIKED}:{number}"), ..song.clone() }).collect();
+    lists.extend([(Source::Recent, recent), (Source::Playlists, playlists), (Source::Albums, albums), (Source::Shows, shows), (Source::Tracks(LIKED.into()), liked)]);
     lists
 }
 

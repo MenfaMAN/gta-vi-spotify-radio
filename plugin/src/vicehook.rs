@@ -25,6 +25,7 @@ struct Api {
 pub type KeyHandler = extern "C" fn(u32, u16, u8, i32, i32, i32, i32);
 
 const KEYBOARD_AND_PAD: u32 = 3;
+const KEYBOARD: u32 = 1;
 const PAD_NAV: u32 = 2;
 
 static API: OnceLock<Option<Api>> = OnceLock::new();
@@ -102,6 +103,23 @@ pub fn keep_keys_from_game(keys: &[u32]) {
         },
         (None, Some(block)) => unsafe { block(KEYBOARD_AND_PAD) },
         (None, None) => {}
+    }
+}
+
+/// Keeps these keys (with `whole`, the whole keyboard) from the game until the loader's next tick. Unlike
+/// `keep_keys_from_game` this leaves the pad alone and may be called from any thread: the loader keeps
+/// the keys it holds back in atomics, and takes a lock of its own where it looks at its hooks.
+pub fn keep_keys_from_game_now(keys: &[u32], whole: bool) {
+    let Some(api) = api() else {
+        return;
+    };
+    if let Some(block_key) = api.block_game_key {
+        unsafe { keys.iter().for_each(|key| block_key(*key as i32)) };
+    }
+    if (whole || api.block_game_key.is_none())
+        && let Some(block) = api.block_game_input
+    {
+        unsafe { block(KEYBOARD) };
     }
 }
 
