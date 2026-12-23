@@ -50,6 +50,14 @@ fn main() {
             println!("the app's sessions: {}", levels());
         }
         Some("crash") if args.len() == 2 => crash(&note),
+        // Has Windows' shell start a program, as the guard is started where the game's job lets none out.
+        Some("shell") if args.len() == 4 => match desktop::through_the_shell(&args[2], &args[3]) {
+            Ok(()) => println!("Windows' shell was asked to start it; this program runs {}", desktop::job().told()),
+            Err(error) => {
+                eprintln!("Windows' shell did not start it: {error}");
+                std::process::exit(1);
+            }
+        },
         Some(seconds) if (args.len() == 3 || args.get(3).is_some_and(|word| word == "skip")) && seconds.parse::<f64>().is_ok_and(|seconds| (1.0..=120.0).contains(&seconds)) => listen(&note, seconds.parse().unwrap_or(10.0), &args[2], args.len() == 4),
         _ => {
             eprintln!("usage: deskcheck <seconds, 1 to 120> <out.wav> [skip]\n       deskcheck restore\n       deskcheck now

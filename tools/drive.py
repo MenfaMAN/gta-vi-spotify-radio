@@ -50,7 +50,8 @@ def game_window():
     def each(hwnd, _):
         text = ctypes.create_unicode_buffer(300)
         user32.GetWindowTextW(hwnd, text, 300)
-        if "| VODKA" in text.value and user32.IsWindowVisible(hwnd):
+        # Another runner's window: GAME_TITLE names a part of its title (LarpCity: "LarpCity").
+        if os.environ.get("GAME_TITLE", "| VODKA") in text.value and user32.IsWindowVisible(hwnd):
             found.append(hwnd)
         return True
 

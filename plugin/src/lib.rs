@@ -42,4 +42,5 @@ mod logo;
 mod plugin;
 #[allow(dead_code)]
 mod vicehook;
+pub mod viseplugin;
 

@@ -167,11 +167,21 @@ seconds, and `End` tunes the car you sit in to the station without the menu. Eve
 - **GTA VI, Xbox Series build 1.0.2.1, running on PC.** The game is not part of this project and is
   not provided or linked here. The plugin checks the game's code when it starts and switches itself
   off on any other build.
-- **Which runner.** Made and tried on **VODKA** only. It talks to the game through VISE, and VISE
-  also runs on LarpCity, CNF-Larp, DILIH, Jaxe, Sousa, LARPSLOP, ReVIctory, Vesper and VIctory, so
-  it may well work there, but nobody has tried it: if you do, an
-  [issue](https://github.com/MenfaMAN/gta-vi-spotify-radio/issues) saying how it went is welcome. Windows only (the sound
-  is taken with a Windows API), so not VISE's Linux build.
+- **Which runner.** Made on **VODKA**. Tried in the game on these, and only what the row says was
+  seen there:
+
+  | Runner | Seen in the game |
+  |---|---|
+  | **VODKA** | Everything on this page. |
+  | **LarpCity** 1.3.1 | The station on the radio, the Spotify app's sound in the car, the panel under the radio menu, next track. Not tried there: the controller, your own library (the connected way), lyrics, frame generation. |
+  | **Vice Mods VI** (vicemods6.com's app, which starts VODKA with its own VISE Menu) | The same four, with DLSS frame generation still running, and the app's volume given back when the game is closed. Not tried there: the controller, your own library, lyrics. |
+
+  It talks to the game through VISE, and VISE also runs on CNF-Larp, DILIH, Jaxe, Sousa, LARPSLOP,
+  ReVIctory, Vesper and VIctory, so it may well work there, but nobody has tried it: if you do, an
+  [issue](https://github.com/MenfaMAN/gta-vi-spotify-radio/issues) saying how it went is welcome. On a runner other than
+  VODKA use the zip, not the set-up program (it only knows VODKA's folder): the loader and the
+  `plugins` folder go beside the runner's engine program, on LarpCity `Larp\bin` (beside
+  `larp.exe`). Windows only (the sound is taken with a Windows API), so not VISE's Linux build.
 - **[VISE](https://github.com/letilav0/VISE)**, the loader the plugin runs under (MIT): runner bundle
   0.9.5, whose core reports itself as 0.7.1.
 - **The Spotify app for Windows**, for the way with nothing to set up (tried with the app from the

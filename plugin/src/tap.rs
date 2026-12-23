@@ -62,6 +62,9 @@ pub struct Held {
     /// When the listener's own radio last asked.
     own_at: Option<Instant>,
     flow: Flow,
+    /// Times the game asked at all since this was last read, and how many of them for the listener's
+    /// own radio: counted whether or not there was sound to give.
+    calls: (u32, u32),
 }
 
 impl Held {
@@ -70,8 +73,10 @@ impl Held {
     pub fn fill(&mut self, out: &mut [i16], own: bool) {
         let now = Instant::now();
         self.filled_at = Some(now);
+        self.calls.0 = self.calls.0.saturating_add(1);
         if own {
             self.own_at = Some(now);
+            self.calls.1 = self.calls.1.saturating_add(1);
         }
         let reserve = READY * CHANNELS;
         if !self.flowing && self.queue.len() >= reserve {
@@ -146,6 +151,11 @@ impl Held {
     /// How the sound flowed since this was last asked.
     pub fn take_flow(&mut self) -> Flow {
         std::mem::take(&mut self.flow)
+    }
+
+    /// How often the game asked since this was last read: at all, and for the listener's own radio.
+    pub fn take_calls(&mut self) -> (u32, u32) {
+        std::mem::take(&mut self.calls)
     }
 }
 

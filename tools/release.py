@@ -44,6 +44,11 @@ INSTALL
 A first look without an account: start the game once, close it, set  demo = yes  in
 plugins\\{name}.ini, and start it again.
 
+ANOTHER RUNNER THAN VODKA
+  Tried in the game on LarpCity 1.3.1 and under Vice Mods VI's app as well (the README says what was seen
+  there). The loader and this zip go beside the runner's engine program: on LarpCity that is Larp\\bin,
+  the folder that has larp.exe.
+
 UPDATE     Unpack the new zip over the old one. Your settings are kept: the zip holds no settings file.
 REMOVE     Delete plugins\\{name}.asi, plugins\\{name}.ini and the folder plugins\\{name}.
 

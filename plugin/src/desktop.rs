@@ -20,9 +20,13 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use windows::Media::Control::{GlobalSystemMediaTransportControlsSession as Session, GlobalSystemMediaTransportControlsSessionManager as Manager, GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status};
 use windows::Storage::Streams::{Buffer, DataReader, InputStreamOptions};
 use windows::Win32::Foundation::CloseHandle;
-use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
+use windows::Win32::System::Com::{CLSCTX_LOCAL_SERVER, COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize, IDispatch, IServiceProvider};
+use windows::Win32::System::Variant::VARIANT;
+use windows::Win32::UI::Shell::{CSIDL_DESKTOP, IShellBrowser, IShellDispatch2, IShellFolderViewDual, IShellWindows, SID_STopLevelBrowser, SVGIO_BACKGROUND, SWC_DESKTOP, SWFO_NEEDDISPATCH, ShellWindows};
+use windows::core::{BSTR, Interface};
 use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS};
-use windows::Win32::System::Threading::{INFINITE, OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
+use windows::Win32::System::JobObjects::{IsProcessInJob, JOB_OBJECT_LIMIT_BREAKAWAY_OK, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation, QueryInformationJobObject};
+use windows::Win32::System::Threading::{GetCurrentProcess, INFINITE, OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
 
 use crate::audio::{CHANNELS, RATE};
 use crate::soloist::{App, Now};
@@ -56,6 +60,10 @@ const GUARD_ENTRY: &str = "spotify_volume_guard";
 /// How often the guard tries to give the volume back before it leaves that to the next start.
 const GUARD_TRIES: u32 = 5;
 const NO_WINDOW: u32 = 0x0800_0000;
+/// Asks Windows to start a program outside the job this one is in (`CREATE_BREAKAWAY_FROM_JOB`).
+const OUT_OF_JOB: u32 = 0x0100_0000;
+/// What the guard did, written beside its note: read when an app was left turned down.
+const GUARD_SAID: &str = "spotify-volume-guard.txt";
 /// A volume owed to the app is tried to be given back this often.
 const OWED_EVERY: Duration = Duration::from_secs(1);
 /// The cover is read again this long after a song began: the app hands it over a little late.
@@ -213,11 +221,83 @@ pub fn repair(note: &Path) -> Repair {
     repair_of(note, &pids)
 }
 
+/// The job (Windows' way of tying programs together) this program runs in, as far as the guard's life
+/// hangs on it. Some starters put the game in one that ends all its programs when the starter goes.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Job {
+    pub inside: bool,
+    /// The job's programs are ended when the job is closed.
+    pub ends_with_it: bool,
+    /// A program may be started outside it when that is asked for; `leaves`: it is, without asking.
+    pub may_leave: bool,
+    pub leaves: bool,
+}
+
+impl Job {
+    pub fn told(self) -> String {
+        if !self.inside {
+            return "in no job".to_string();
+        }
+        let yes = |is: bool| if is { "yes" } else { "no" };
+        format!("in a job (its programs end with it: {}; one may be started outside it: {}; they start outside it by themselves: {})", yes(self.ends_with_it), yes(self.may_leave), yes(self.leaves))
+    }
+}
+
+/// The job of this program, read from Windows.
+pub fn job() -> Job {
+    unsafe {
+        let mut inside = windows::core::BOOL(0);
+        if IsProcessInJob(GetCurrentProcess(), None, &raw mut inside).is_err() || !inside.as_bool() {
+            return Job::default();
+        }
+        let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        let size = size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32;
+        if QueryInformationJobObject(None, JobObjectExtendedLimitInformation, (&raw mut limits).cast::<c_void>(), size, None).is_err() {
+            return Job { inside: true, ..Job::default() };
+        }
+        let flags = limits.BasicLimitInformation.LimitFlags;
+        Job { inside: true, ends_with_it: flags.contains(JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE), may_leave: flags.contains(JOB_OBJECT_LIMIT_BREAKAWAY_OK), leaves: flags.contains(JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK) }
+    }
+}
+
+/// Has Windows' own shell (Explorer, which is in nobody's job) start `program` with `arguments`: the way
+/// out for a program whose job lets none of its own out. The shell's desktop window is asked for its
+/// scripting object, and that one starts the program, as a click on the desktop would. On a thread of
+/// its own: the shell's objects want COM set up their way, and the game's threads are not ours to set.
+pub fn through_the_shell(program: &str, arguments: &str) -> Result<(), String> {
+    let (program, arguments) = (program.to_string(), arguments.to_string());
+    let asked = std::thread::spawn(move || unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let done = (|| -> windows::core::Result<()> {
+            let all: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_LOCAL_SERVER)?;
+            let mut window = 0i32;
+            let desktop = all.FindWindowSW(&VARIANT::from(CSIDL_DESKTOP as i32), &VARIANT::default(), SWC_DESKTOP, &raw mut window, SWFO_NEEDDISPATCH)?;
+            let browser: IShellBrowser = desktop.cast::<IServiceProvider>()?.QueryService(&SID_STopLevelBrowser)?;
+            let background: IDispatch = browser.QueryActiveShellView()?.GetItemObject(SVGIO_BACKGROUND)?;
+            let shell: IShellDispatch2 = background.cast::<IShellFolderViewDual>()?.Application()?.cast()?;
+            shell.ShellExecute(&BSTR::from(program.as_str()), &VARIANT::from(arguments.as_str()), &VARIANT::default(), &VARIANT::from("open"), &VARIANT::from(0i32))
+        })();
+        CoUninitialize();
+        done.map_err(|error| error.message())
+    });
+    asked.join().unwrap_or_else(|_| Err("the thread asking it ended badly".to_string()))
+}
+
 /// Starts the guard: Windows' rundll32 running `guard` out of the plugin's own file `library`, as a
-/// program of its own that outlives this one.
-fn start_guard(library: &Path, note: &Path) -> std::io::Result<()> {
+/// program of its own that outlives this one. It has to be outside the game's job: a starter that ends
+/// with the game takes its job's programs with it, the guard among them, before it has done its work
+/// (seen with vicemods6's starter). So it is asked for outside the job; where the job lets no program
+/// out, Windows' shell is asked to start it; and only failing both is it started inside. Says which.
+fn start_guard(library: &Path, note: &Path) -> std::io::Result<&'static str> {
     let line = format!("\"{}\",{GUARD_ENTRY} {} {}", library.display(), std::process::id(), note.display());
-    std::process::Command::new("rundll32.exe").raw_arg(line).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(NO_WINDOW).spawn().map(drop)
+    let start = |flags: u32| std::process::Command::new("rundll32.exe").raw_arg(&line).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(flags).spawn().map(drop);
+    if start(NO_WINDOW | OUT_OF_JOB).is_ok() {
+        return Ok("outside the game's job");
+    }
+    if through_the_shell("rundll32.exe", &line).is_ok() {
+        return Ok("by Windows' shell, since the game's job lets no program out");
+    }
+    start(NO_WINDOW).map(|()| "inside the game's job, which lets no program out: it ends when that job does")
 }
 
 /// What the guard is told: the id of the program to wait for, then the note's file (to the line's end).
@@ -230,6 +310,17 @@ pub fn guard_line(line: &str) -> Option<(u32, PathBuf)> {
 /// The guard: waits for program `pid` to end, however it ends. With the app's volume still noted as
 /// owed then, an app that still plays for the radio that is gone is paused, and its volume given back.
 pub fn guard(pid: u32, note: &Path) {
+    // What it did is written beside the note, anew for each game: there is no other trace of it.
+    let said = note.with_file_name(GUARD_SAID);
+    let _ = std::fs::write(&said, "");
+    let say = |text: &str| {
+        use std::io::Write;
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|since| since.as_secs() % 86_400).unwrap_or(0);
+        if let Ok(mut file) = std::fs::OpenOptions::new().append(true).open(&said) {
+            let _ = writeln!(file, "{:02}:{:02}:{:02} {text}", now / 3600, now / 60 % 60, now % 60);
+        }
+    };
+    say(&format!("the guard waits for program {pid} to end; it runs {}", job().told()));
     unsafe {
         if let Ok(process) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
             let _ = WaitForSingleObject(process, INFINITE);
@@ -239,8 +330,10 @@ pub fn guard(pid: u32, note: &Path) {
     }
     // No note: the program gave the volume back itself on its way out.
     if !note.is_file() {
+        say("the program has ended and owes the app nothing");
         return;
     }
+    say("the program has ended with the app's volume still owed");
     // Paused first, so that it does not come up loud on the speakers in the middle of a song.
     let session = Manager::RequestAsync().and_then(|asked| asked.join()).ok().as_ref().and_then(spotify_of);
     if levels().iter().any(|level| level.volume <= DOWN)
@@ -248,10 +341,13 @@ pub fn guard(pid: u32, note: &Path) {
         && read(&session).is_some_and(|media| media.playing)
         && carry_out(&session, Command::Pause, Can::default())
     {
+        say("the app was playing for the radio that is gone: paused");
         std::thread::sleep(SETTLE);
     }
     for _ in 0..GUARD_TRIES {
-        if repair(note) != Repair::Later {
+        let how = repair(note);
+        say(&format!("giving the volume back: {how:?}"));
+        if how != Repair::Later {
             break;
         }
         std::thread::sleep(OWED_EVERY);
@@ -465,6 +561,18 @@ struct Watch {
     cover_told: bool,
     flow_at: Option<Instant>,
     calm: u32,
+    /// What was last said of the game's asking: the app is the source, the game asked, for the own radio.
+    asked: Option<(bool, bool, bool)>,
+}
+
+/// The line that says whether the game asks the station for sound at all.
+fn asked_told(wanted: bool, calls: (u32, u32)) -> String {
+    format!(
+        "Spotify: sound: the app is {}; in the last minute the game asked the station for sound {} times, {} of them for the listener's own radio",
+        if wanted { "the station's source" } else { "not the station's source" },
+        calls.0,
+        calls.1
+    )
 }
 
 impl Desktop {
@@ -822,9 +930,11 @@ impl Desktop {
         (self.log)(&format!("Spotify: the Spotify app is turned down on the speakers (it was at {:.0}%): its sound goes to the radio", level.volume * 100.0));
         if let Some(library) = self.guard.get()
             && !self.guard_started.swap(true, Ordering::SeqCst)
-            && let Err(error) = start_guard(library, &self.note)
         {
-            (self.log)(&format!("Spotify: the guard of the Spotify app's volume did not start ({error}): a game that ends badly is mended at its next start"));
+            match start_guard(library, &self.note) {
+                Ok(how) => (self.log)(&format!("Spotify: the guard of the Spotify app's volume is started, {how}; the game runs {}", job().told())),
+                Err(error) => (self.log)(&format!("Spotify: the guard of the Spotify app's volume did not start ({error}): a game that ends badly is mended at its next start")),
+            }
         }
     }
 
@@ -898,6 +1008,17 @@ impl Desktop {
             return;
         }
         watch.flow_at = Some(Instant::now());
+        // Said whenever it changes: a station that is tuned in and silent is told apart here (the game
+        // does not ask for its sound, or it asks and the app does not play).
+        let (wanted, calls) = {
+            let mut inner = self.inner();
+            (inner.wanted, inner.sound.take_calls())
+        };
+        let asked = (wanted, calls.0 > 0, calls.1 > 0);
+        if watch.asked != Some(asked) {
+            watch.asked = Some(asked);
+            (self.log)(&asked_told(wanted, calls));
+        }
         let flow = self.take_flow();
         if flow.asked > 0 {
             watch.calm += 1;
@@ -1007,6 +1128,13 @@ fn unix_ms() -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_job_is_told_so_that_a_guard_that_died_with_it_can_be_read_from_the_log() {
+        assert_eq!(Job::default().told(), "in no job");
+        let told = Job { inside: true, ends_with_it: true, may_leave: false, leaves: false }.told();
+        assert!(told.contains("its programs end with it: yes") && told.contains("one may be started outside it: no"), "{told}");
+    }
 
     fn process(id: u32, parent: u32, name: &str) -> (u32, u32, String) {
         (id, parent, name.to_string())
