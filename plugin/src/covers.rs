@@ -16,6 +16,8 @@ const WAITING_MOST: usize = 300;
 /// More covers than this in memory, and all are let go (they come back from the disk).
 const KEPT_MOST: usize = 900;
 const BYTES_MOST: u64 = 4 * 1024 * 1024;
+/// Pictures handed over that are kept: what plays now and what played just before.
+const GIVEN_MOST: usize = 4;
 
 type Wanted = (String, u32);
 
@@ -23,6 +25,8 @@ pub struct Covers {
     folder: PathBuf,
     kept: Mutex<HashMap<Wanted, Option<Arc<RgbaImage>>>>,
     waiting: Mutex<VecDeque<Wanted>>,
+    /// Pictures handed over as files, not fetched: the last few, by the names they were given under.
+    given: Mutex<Vec<(String, Arc<Vec<u8>>)>>,
     /// Goes up with every cover that arrived.
     version: AtomicU32,
 }
@@ -31,7 +35,22 @@ impl Covers {
     /// `folder` is where the fetched files are kept.
     pub fn new(folder: PathBuf) -> Covers {
         let _ = std::fs::create_dir_all(&folder);
-        Covers { folder, kept: Mutex::default(), waiting: Mutex::default(), version: AtomicU32::new(0) }
+        Covers { folder, kept: Mutex::default(), waiting: Mutex::default(), given: Mutex::default(), version: AtomicU32::new(0) }
+    }
+
+    /// Hands over the picture `file` (a JPEG or a PNG as it is) under `name`: `get` gives it from then on
+    /// as it gives a fetched one. For the cover the Spotify app on this PC shows, which has no address.
+    pub fn give(&self, name: &str, file: Arc<Vec<u8>>) {
+        let mut given = self.given.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        given.retain(|(known, _)| known != name);
+        given.push((name.to_string(), file));
+        if given.len() > GIVEN_MOST {
+            given.remove(0);
+        }
+        drop(given);
+        // Asked for before it was handed over, it was noted as not to be had: it is asked for anew.
+        self.kept.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).retain(|(url, _), _| url != name);
+        self.version.fetch_add(1, Ordering::Relaxed);
     }
 
     pub fn version(&self) -> u32 {
@@ -80,7 +99,14 @@ impl Covers {
     fn one(&self, agent: &ureq::Agent, url: &str, size: u32) -> Option<Arc<RgbaImage>> {
         match url.strip_prefix(crate::demo::COVER) {
             Some(seed) => Some(Arc::new(crate::demo::art(seed.parse().unwrap_or(0), size))),
-            None => self.load(agent, url).and_then(|bytes| image::load_from_memory(&bytes).ok()).map(|image| Arc::new(image.resize_to_fill(size, size, FilterType::CatmullRom).to_rgba8())),
+            None => {
+                let given = self.given.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).iter().find(|(name, _)| name == url).map(|(_, file)| file.clone());
+                let file = match given {
+                    Some(file) => file,
+                    None => Arc::new(self.load(agent, url)?),
+                };
+                image::load_from_memory(&file).ok().map(|image| Arc::new(image.resize_to_fill(size, size, FilterType::CatmullRom).to_rgba8()))
+            }
         }
     }
 
@@ -137,6 +163,29 @@ mod tests {
         assert_eq!(whole.get_pixel(32 + 5, 32 + 5), quarter(4).get_pixel(5, 5));
         // One that cannot be had, and there is no picture rather than a hole in it.
         assert!(covers.four(&agent, "demo:1|nowhere|demo:3|demo:4", 64).is_none());
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_picture_handed_over_is_given_as_a_fetched_one_is() {
+        let folder = std::env::temp_dir().join(format!("radio-covers-given-{}", std::process::id()));
+        let covers = Covers::new(folder.clone());
+        let agent: ureq::Agent = ureq::Agent::config_builder().build().into();
+        let mut file = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(30, 20, image::Rgba([200, 40, 40, 255])).write_to(&mut file, image::ImageFormat::Png).unwrap();
+        // Asked for before it is there: not to be had, and noted so.
+        assert!(covers.one(&agent, "appcover:1", 16).is_none());
+        covers.kept.lock().unwrap().insert(("appcover:1".to_string(), 16), None);
+        let version = covers.version();
+        covers.give("appcover:1", Arc::new(file.into_inner()));
+        assert!(covers.version() > version && covers.kept.lock().unwrap().is_empty());
+        let picture = covers.one(&agent, "appcover:1", 16).unwrap();
+        assert_eq!((picture.dimensions(), picture.get_pixel(8, 8).0), ((16, 16), [200, 40, 40, 255]));
+        // Only the last few are kept.
+        for number in 2..=GIVEN_MOST + 1 {
+            covers.give(&format!("appcover:{number}"), Arc::new(Vec::new()));
+        }
+        assert!(covers.one(&agent, "appcover:1", 16).is_none());
         let _ = std::fs::remove_dir_all(&folder);
     }
 }

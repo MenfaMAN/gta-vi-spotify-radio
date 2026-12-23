@@ -1,6 +1,6 @@
 [package]
 name = "spotify_radio"
-version = "0.1.5"
+version = "0.2.0"
 edition = "2024"
 license = "AGPL-3.0-only"
 authors = ["mat.nikola", "the authors of ViceRadio"]
@@ -11,6 +11,10 @@ description = "Spotify on GTA VI's car radio, with your library under the radio 
 name = "spotify_radio"
 crate-type = ["cdylib", "rlib"]
 
+
+[[bin]]
+name = "deskcheck"
+path = "src/bin/deskcheck.rs"
 
 [[bin]]
 name = "solcheck"
@@ -39,10 +43,16 @@ fontdue = "0.9"
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 wasapi = "0.28"
 windows = { version = "0.62", features = [
+    "Foundation",
+    "Foundation_Collections",
+    "Media_Control",
+    "Storage_Streams",
     "Win32_Foundation",
     "Win32_Media_Audio",
     "Win32_Security",
     "Win32_System_Com",
+    "Win32_System_Console",
+    "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_JobObjects",
     "Win32_System_Threading",
 ] }

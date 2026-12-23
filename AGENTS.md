@@ -28,6 +28,13 @@ Before you install anything, show the person this and go on only when they say y
 
 The usual way: no build, a few files copied. Do the steps in order and stop at the first that fails.
 
+The release also carries `Spotify-for-GTA-VI-Setup.exe`, which does steps 1 to 4 by itself and can be
+run without its window: `--check "<folder>"` says what is there and what is missing,
+`--get-loader "<folder>"` fetches the loader (hash checked), `--install "<folder>" --accept-disclaimer`
+installs, `--remove "<folder>"` takes it out again. Check the file's SHA-256 against the asset's
+`digest` first, and pass `--accept-disclaimer` only after the person has read the disclaimer and
+said yes. Its exit code is 0 when all is well. If it will not run, do the steps by hand:
+
 1. **The loader.** The folder that has `vodka.exe` must hold VISE (`xinput1_4.dll`, `vise_core.dll`,
    `vise.ini`). If it does not, download
    `https://github.com/letilav0/VISE/releases/download/v0.9.5/VISE-Runner-Bundle-0.9.5-windows-x64.zip`,
@@ -43,7 +50,9 @@ The usual way: no build, a few files copied. Do the steps in order and stop at t
    `frame_gen_compat = safe` (keep a copy of the file as it was). With the loader's overlay on, the
    game's frame generation goes off; the mod needs no overlay.
 4. **Check.** `plugins\spotify_radio.asi` is there and is the size the zip said; no `vodka.exe` was
-   started by you. Then go on to "Connecting Spotify" below.
+   started by you. Tell the person it works at once with the Spotify app open on the PC (what the app
+   plays is on the car's Spotify station); "Connecting Spotify" below is for their library inside the
+   game.
 
 To remove it: delete `plugins\spotify_radio.asi`, `plugins\spotify_radio.ini` and the folder
 `plugins\spotify_radio` (ask first whether their settings and login in that folder should go too).

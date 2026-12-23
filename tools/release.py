@@ -24,7 +24,7 @@ WHAT YOU NEED
     other build.
   - The VISE loader already in the folder that has vodka.exe: runner bundle 0.9.5
     (https://github.com/letilav0/VISE/releases), unpacked as its own README says.
-  - Spotify Premium.
+  - The Spotify app for Windows. For your library inside the game also Spotify Premium.
 
 INSTALL
   1. Close the game.
@@ -34,10 +34,12 @@ INSTALL
          enable_overlay = false
          frame_gen_compat = safe
      The mod draws through the game itself and needs no overlay.
-  4. Start the game, get in a car, hold the radio button and go to the Spotify tile. With nothing
-     connected yet the panel under the radio menu opens on Settings: its first two rows lead you through
-     connecting your account, one press at a time (Spotify's own player and a key for it, then a login
-     for your library).
+  4. Open the Spotify app on this PC. Start the game, get in a car, hold the radio button and go to the
+     Spotify tile: what the app plays comes out of the car radio (the app is turned down on your
+     speakers for as long as you listen there).
+  5. For your playlists, albums and podcasts inside the game: go to Settings in the panel under the
+     radio menu. Its first two rows lead you through connecting your account, one press at a time
+     (Spotify's own player and a key for it, then a login for your library).
 
 A first look without an account: start the game once, close it, set  demo = yes  in
 plugins\\{name}.ini, and start it again.

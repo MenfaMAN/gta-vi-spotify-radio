@@ -98,7 +98,13 @@ impl Lyrics {
 }
 
 /// "spotify:track:4uLU6hMCjMI75M1A2tKUQC" is kept as "4uLU6hMCjMI75M1A2tKUQC"; what is no song has no words.
+/// What plays in the Spotify app on the PC is known by its names alone ("app:title / artist / album"):
+/// it is kept under a number made of them.
 fn file_name(uri: &str) -> Option<String> {
+    if let Some(names) = uri.strip_prefix("app:") {
+        let number = names.bytes().fold(0xcbf2_9ce4_8422_2325u64, |sum, byte| (sum ^ byte as u64).wrapping_mul(0x0000_0100_0000_01b3));
+        return (!names.trim().is_empty()).then(|| format!("app-{number:016x}"));
+    }
     let id = uri.strip_prefix("spotify:track:")?;
     (!id.is_empty() && id.chars().all(|letter| letter.is_ascii_alphanumeric())).then(|| id.to_string())
 }
@@ -275,6 +281,12 @@ mod tests {
         assert_eq!(file_name("spotify:track:4uLU6hMCjMI75M1A2tKUQC").as_deref(), Some("4uLU6hMCjMI75M1A2tKUQC"));
         assert_eq!(file_name("spotify:episode:4uLU6hMCjMI75M1A2tKUQC"), None);
         assert_eq!(file_name("spotify:track:../x"), None);
+        // A song of the Spotify app: the same names give the same file, other names another.
+        let one = file_name("app:Let It Happen / Tame Impala / Currents");
+        assert!(one.as_deref().is_some_and(|name| name.starts_with("app-") && name.len() == 20 && name.chars().all(|letter| letter.is_ascii_alphanumeric() || letter == '-')));
+        assert_eq!(one, file_name("app:Let It Happen / Tame Impala / Currents"));
+        assert_ne!(one, file_name("app:Elephant / Tame Impala / Lonerism"));
+        assert_eq!(file_name("app:"), None);
         let lyrics = Lyrics::new(std::env::temp_dir().join(format!("radio-lyrics-{}", std::process::id())), |_| {});
         // What is no song is answered at once, with nothing, and nobody is asked.
         assert_eq!(lyrics.of("spotify:episode:1", "An episode", "A show", 600.0).map(|lines| lines.len()), Some(0));

@@ -7,6 +7,8 @@ Where that folder is is read from local.json (see local.example.json).
 
 Nothing is touched while the game runs. Every file put in place is listed in installed.json with its hash;
 uninstall removes exactly those. A file of the same name that was there before is copied to backup/ first.
+The same list is written into the game folder, where the set-up program (installer/) keeps its own: either
+tool can update or remove what the other one installed.
 """
 import hashlib, json, shutil, subprocess, sys, time
 from pathlib import Path
@@ -17,6 +19,8 @@ from local import APP, HERE, SETTINGS
 BUNDLE = HERE / "vise" / "VISE-Runner-Bundle-0.9.5-windows-x64"
 PLUGIN = HERE / "target" / "release" / "spotify_radio.dll"
 MANIFEST = HERE / "installed.json"
+# The copy of the list inside the game folder, in the plugin's own folder.
+SHARED = APP / "plugins" / PLUGIN.stem / "installed.json"
 COLOR = next((arg.split("=")[1] for arg in sys.argv if arg.startswith("--color=")), "YELLOW")
 
 VISE_INI = """[vise]
@@ -74,6 +78,10 @@ speaker_color = {color}
 # beside the game for it; its sound goes to the radio only, not to the speakers.
 spotify = yes
 spotify_name = Spotify
+# Until that player is set up (the Settings page in the game), the station plays what the
+# Spotify app on this PC plays: its sound goes to the radio, not to the speakers, while you
+# listen to the station. no: the Spotify app is never used.
+spotify_app = yes
 # The folder with bin\\soloist.exe, data\\ (the API key and the pairing) and cache\\.
 spotify_folder = {soloist}
 # The name of the car in the Spotify app's device list.
@@ -128,10 +136,16 @@ def plan(test):
     return files, texts
 
 
+def lists():
+    """The lists of installed files that are there. The one in the game folder comes first: both tools write
+    it, so it is the newer one whenever the set-up program was used last."""
+    return [path for path in (SHARED, MANIFEST) if path.exists()]
+
+
 def install(test):
     if running():
         sys.exit("vodka.exe is running: close the game first (nothing was changed)")
-    if MANIFEST.exists():
+    if lists():
         uninstall(False, quiet=True)
     files, texts = plan(test)
     missing = [str(src) for src, _ in files if not src.is_file()]
@@ -154,25 +168,36 @@ def install(test):
         place(dst, lambda dst, src=src: shutil.copy2(src, dst))
     for text, dst in texts:
         place(dst, lambda dst, text=text: dst.write_text(text.replace("\n", "\r\n"), encoding="utf-8", newline=""))
-    MANIFEST.write_text(json.dumps({"app": str(APP), "test": test, "at": time.strftime("%Y-%m-%d %H:%M:%S"), "files": done}, indent=1), encoding="utf-8")
+    SHARED.parent.mkdir(parents=True, exist_ok=True)
+    for path in (MANIFEST, SHARED):
+        path.write_text(json.dumps({"app": str(APP), "test": test, "at": time.strftime("%Y-%m-%d %H:%M:%S"), "files": done}, indent=1), encoding="utf-8")
     print(f"installed {len(done)} files into {APP}" + (" (test set)" if test else ""))
 
 
 def uninstall(purge, quiet=False):
     if running():
         sys.exit("vodka.exe is running: close the game first (nothing was changed)")
-    if not MANIFEST.exists():
+    found = lists()
+    if not found:
         if not quiet:
             print("nothing installed")
         return
-    listed = json.loads(MANIFEST.read_text(encoding="utf-8"))["files"]
+    listed = json.loads(found[0].read_text(encoding="utf-8"))["files"]
     for entry in listed:
         path = APP / entry["path"]
         keep = path.name == "spotify_radio.ini" and not purge and not quiet
         if path.is_file() and not keep:
             path.unlink()
+        # The set-up program notes the copy of a file it replaced: that one goes back.
+        kept = APP / entry["backup"] if entry.get("backup") else None
+        if kept and kept.is_file() and not path.exists():
+            shutil.move(kept, path)
+    for path in found:
+        path.unlink()
     if purge:
         shutil.rmtree(APP / "plugins" / "spotify_radio", ignore_errors=True)
+        # Also when the set-up program installed last: its list does not name the settings file.
+        (APP / "plugins" / f"{PLUGIN.stem}.ini").unlink(missing_ok=True)
         for log in ["vise.log", "ViceHook.log"]:
             (APP / log).unlink(missing_ok=True)
     for folder in [APP / "plugins" / "spotify_radio" / "logos", APP / "plugins" / "spotify_radio", APP / "plugins", APP / "profiles"]:
@@ -180,17 +205,16 @@ def uninstall(purge, quiet=False):
             folder.rmdir()
         except OSError:
             pass
-    MANIFEST.unlink()
     if not quiet:
         print(f"removed {len(listed)} files" + ("" if purge else " (the settings and what the plugin kept are left)"))
 
 
 def status():
     print("game running:", running())
-    if not MANIFEST.exists():
+    if not lists():
         print("not installed")
         return
-    data = json.loads(MANIFEST.read_text(encoding="utf-8"))
+    data = json.loads(lists()[0].read_text(encoding="utf-8"))
     print(f"installed {data['at']}" + (" (test set)" if data.get("test") else ""))
     for entry in data["files"]:
         path = APP / entry["path"]

@@ -89,6 +89,18 @@ pub fn player_row(player: &Player, take: &str, device: &str, folder: &str) -> Ro
     Row { title: "Spotify player", state: state.to_string(), about, good: *player == Player::Ready }
 }
 
+/// The player's row while the station takes its sound from the Spotify app on this PC, `open` or not:
+/// the own player is an extra then, and taking the row is still the next step towards it.
+pub fn app_row(player: &Player, open: bool, take: &str) -> Row {
+    let next = if *player == Player::NeedsKey { format!("{take} opens its key page") } else { format!("{take} downloads it") };
+    let (state, about) = if open {
+        ("Playing from the Spotify app", format!("Sound comes from the Spotify app on this PC. Optional: Spotify's own player needs no app and lets you pick here. {next}."))
+    } else {
+        ("Open Spotify on this PC", format!("The station plays what the Spotify app plays. Or set up Spotify's own player, which needs no app: {next}."))
+    };
+    Row { title: "Spotify player", state: state.to_string(), about, good: open }
+}
+
 pub fn library_row(login: &Login, take: &str) -> Row {
     let (state, about) = match login {
         Login::Connected(user) => (format!("Connected as {user}"), "Your playlists, podcasts and albums.".to_string()),
@@ -206,6 +218,19 @@ mod tests {
         assert!(!older.good && older.state.starts_with("Connected as ada") && older.about.contains("X opens your browser"));
         assert_eq!(library_step(&Login::Older("ada".into()), None), Step::LogIn);
         assert_eq!(library_row(&Login::Failed("Spotify refused the login".into()), "X").about, "Spotify refused the login. X tries again.");
+    }
+
+    #[test]
+    fn with_the_spotify_app_as_the_sound_the_players_row_says_so_and_the_own_player_is_an_extra() {
+        let row = app_row(&Player::Missing, true, "X");
+        assert_eq!((row.title, row.state.as_str(), row.good), ("Spotify player", "Playing from the Spotify app", true));
+        assert_eq!(row.about, "Sound comes from the Spotify app on this PC. Optional: Spotify's own player needs no app and lets you pick here. X downloads it.");
+        assert!(app_row(&Player::NeedsKey, true, "P").about.ends_with("P opens its key page."));
+        let closed = app_row(&Player::Missing, false, "X");
+        assert_eq!((closed.state.as_str(), closed.good), ("Open Spotify on this PC", false));
+        assert!(closed.about.starts_with("The station plays what the Spotify app plays."));
+        // The row is taken as ever: the next step towards the own player.
+        assert_eq!(player_step(&Player::Missing, None), Step::DownloadPlayer);
     }
 
     #[test]

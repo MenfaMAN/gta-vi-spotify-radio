@@ -10,12 +10,14 @@ use crate::config::{self, Config};
 use crate::connect::Connect;
 use crate::covers::Covers;
 use crate::demo;
+use crate::desktop::{self, Desktop};
 use crate::keys::{self, Keyboard};
 use crate::larp::{self, Listing, Radio, Source};
 use crate::library::Library;
 use crate::menu::Menu;
 use crate::prefs::Prefs;
 use crate::soloist::{Settings, Soloist};
+use crate::sound::Sound;
 use crate::{folder, logo, vicehook};
 
 const SPOTIFY_STATION: &str = "spotify_in_the_car";
@@ -25,6 +27,8 @@ const SPOTIFY_LOG: &str = "soloist.log";
 const SPOTIFY_LIBRARY: &str = "library.json";
 const SPOTIFY_COVERS: &str = "covers";
 const SPOTIFY_SETTINGS: &str = "spotify-settings.txt";
+/// Where the Spotify app's own volume is noted while the station holds it down.
+const SPOTIFY_APP_NOTE: &str = "spotify-app-volume.txt";
 /// Covers fetched at once: a screenful comes in a second or so.
 const COVER_FETCHERS: usize = 4;
 const RETRY: Duration = Duration::from_secs(1);
@@ -44,7 +48,7 @@ static WORKERS: AtomicU32 = AtomicU32::new(0);
 pub(crate) static RADIO: Mutex<Option<Radio>> = Mutex::new(None);
 /// The first of our stations on the radio: the one the tune-in key goes to.
 pub(crate) static FIRST: AtomicU32 = AtomicU32::new(0);
-static SPOTIFY: OnceLock<Arc<Soloist>> = OnceLock::new();
+static SPOTIFY: OnceLock<Arc<Sound>> = OnceLock::new();
 static SPOTIFY_HASH: AtomicU32 = AtomicU32::new(0);
 /// Decibels on top of the Spotify station, as f32 bits: the listener sets it in the game.
 pub static SPOTIFY_GAIN: AtomicU32 = AtomicU32::new(0);
@@ -142,11 +146,29 @@ extern "C" fn run() {
         }
         let login_file = folder.join(SPOTIFY_LIBRARY);
         let settings = Settings { folder: folder.clone(), device: config.spotify_device.clone(), start: config.spotify_start.clone(), volume: config.spotify_volume, log_file: folder::data().join(SPOTIFY_LOG) };
-        let soloist = SPOTIFY.get_or_init(|| Arc::new(Soloist::new(settings, vicehook::log))).clone();
+        // Until the own player is set up, the Spotify app on this PC is the station's sound.
+        let note = folder::data().join(SPOTIFY_APP_NOTE);
+        let app = (config.spotify_app && !config.demo).then(|| Arc::new(Desktop::new(note.clone(), config.spotify_volume, vicehook::log)));
+        let sound = SPOTIFY.get_or_init(|| Arc::new(Sound::new(Arc::new(Soloist::new(settings, vicehook::log)), app))).clone();
         if !config.demo {
-            let (running, capturing) = (soloist.clone(), soloist.clone());
+            let (running, capturing) = (sound.own().clone(), sound.own().clone());
             work(move || running.run(&SHUTDOWN));
             work(move || capturing.capture(&SHUTDOWN));
+            match sound.app_itself() {
+                Some(app) => {
+                    // Should the game end without the plugin's way out, the guard gives the app its volume back.
+                    app.guarded_by(folder::file());
+                    let (running, capturing) = (app.clone(), app.clone());
+                    work(move || running.run(&SHUTDOWN));
+                    work(move || capturing.capture(&SHUTDOWN));
+                }
+                // Switched off since it last ran: a volume it left turned down is still given back.
+                None => work(move || {
+                    if let desktop::Repair::Done(..) = desktop::repair_alone(&note) {
+                        vicehook::log("Spotify: the Spotify app was left turned down the last time: it has its volume back");
+                    }
+                }),
+            }
         }
         let own = (!config.spotify_logo.as_os_str().is_empty()).then(|| config.spotify_logo.clone());
         work(move || {
@@ -156,10 +178,10 @@ extern "C" fn run() {
             }
             *SPOTIFY_LOGO.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = key;
         });
-        let connect = Connect::new(soloist.clone(), library.clone(), folder, login_file, config.spotify_device.clone(), config.demo, vicehook::log);
+        let connect = Connect::new(sound.clone(), library.clone(), folder, login_file, config.spotify_device.clone(), config.demo, vicehook::log);
         let prefs_file = folder::data().join(SPOTIFY_SETTINGS);
         let prefs = Prefs::load(&prefs_file, Prefs::first(subtitles, config.spotify_gain));
-        Car::new(spotify_hash, soloist, library, covers, larp::subtitle::available(), config.demo, connect, prefs, prefs_file)
+        Car::new(spotify_hash, sound, library, covers, larp::subtitle::available(), config.demo, connect, prefs, prefs_file)
     });
     let mut keyboard = Keyboard::default();
     let mut menu = Menu::default();
@@ -260,7 +282,7 @@ fn fill(station: u32, _stream: u32, samples: &mut [i16]) {
     if station == SPOTIFY_HASH.load(Ordering::Relaxed) && station != 0 {
         let own = SPOTIFY_TUNED.load(Ordering::Relaxed);
         return match SPOTIFY.get() {
-            Some(soloist) if own || OTHER_RADIOS.load(Ordering::Relaxed) => soloist.fill(samples, own),
+            Some(sound) if own || OTHER_RADIOS.load(Ordering::Relaxed) => sound.fill(samples, own),
             _ => samples.fill(0),
         };
     }

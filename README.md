@@ -22,15 +22,30 @@ subtitle line, and subtitles for podcast episodes.
 > and what happens to your Spotify account and your copy of the game is your own responsibility. Read
 > the [disclaimer](DISCLAIMER.md) before you install; installing means you accept it.
 
-**Is this the one for you?** If all you want is for whatever your Spotify app is playing to come out of
-the car radio, there are simpler mods for that with nothing to set up. This one is for choosing *inside
-the game*: your playlists, albums, podcasts and what you played lately, with covers, picked with the pad,
-without the Spotify app open. The price is a one-time set-up of a few minutes on Spotify's developer page,
-which the game's Settings page leads you through.
+**Two ways to use it, and you can start with the first:**
+
+- **Nothing to set up.** Have the Spotify app open on the PC. Tune the car to the Spotify station and
+  whatever the app plays comes out of the car radio instead of your speakers, with its cover, pause,
+  next and previous in the radio menu, and lyrics if you switch them on. You pick the music in the
+  Spotify app.
+- **Your library inside the game.** Connect your account once, on the Settings page in the radio
+  menu (a few minutes on Spotify's developer page, which it leads you through). Then your playlists,
+  albums, podcasts and what you played lately are in the radio menu with their covers, picked with
+  the pad, and the Spotify app need not be open.
 
 ## Install
 
-With the game closed:
+**With the set-up program.** Take `Spotify-for-GTA-VI-Setup.exe` from
+[Releases](https://github.com/MenfaMAN/gta-vi-spotify-radio/releases/latest) and run it with the game closed. It finds the
+folder that has `vodka.exe` (or you show it), says what is there and what is missing, fetches the VISE
+loader if you have none, and installs, updates or removes the mod. One small window, no admin rights.
+Windows will warn that it does not know the publisher: the program is not signed (a certificate costs
+money this project does not have). Its source is in [`installer/`](installer); if you would rather
+not run it, use the zip.
+
+![The set-up program](installer/pictures/fresh.png)
+
+**With the zip.** With the game closed:
 
 1. **Have the VISE loader** in the folder that has `vodka.exe`:
    [runner bundle 0.9.5](https://github.com/letilav0/VISE/releases/tag/v0.9.5) (see
@@ -38,9 +53,11 @@ With the game closed:
 2. **Unpack the zip.** Take `gta-vi-spotify-radio-<version>.zip` from
    [Releases](https://github.com/MenfaMAN/gta-vi-spotify-radio/releases/latest) and unpack it into that same folder. An
    update is the same: unpack the newer zip over the old files; your settings and your login stay.
-3. **Connect Spotify, once, in the game.** Get in a car, hold the radio button and go to the Spotify
-   tile. The panel opens on **Settings** and leads you through it, one press at a time
-   ([the steps in full](#connect-spotify-once-in-the-game)).
+
+**Then play.** Open the Spotify app on the PC, start the game, get in a car, hold the radio button and
+go to the Spotify tile: what the app plays is on the radio. For your library inside the game, go to
+**Settings** in the panel and connect your account, once
+([the steps in full](#connect-spotify-once-in-the-game)).
 
 The zip holds the plugin (`plugins/spotify_radio.asi`), the licence, the disclaimer and an `INSTALL.txt`
 with the same steps. It holds no settings file: the plugin writes `plugins/spotify_radio.ini` with the
@@ -71,6 +88,12 @@ Or do it yourself: [Install](#install) above is a zip to unpack, and
 
 ## What you get
 
+- **Works with nothing set up.** With the Spotify app open on the PC, the station plays what the app
+  plays: the app is turned down on your speakers while you listen in the car and gets its volume
+  back when you tune away, switch the radio off or leave the game. The radio menu shows what plays
+  with its cover, and pauses and skips it. If the app is only the remote for another device (your
+  phone, a speaker), there is nothing on the PC to take: play on the PC. `spotify_app = no` in the
+  settings file switches this off.
 - **A Spotify station on the radio wheel.** Whatever your account plays, played by Spotify's own
   headless player and fed through the game's radio engine, with the car's acoustics and the game's radio
   volume. Your speakers stay silent for it; only the game plays it.
@@ -148,8 +171,10 @@ seconds, and `End` tunes the car you sit in to the station without the menu. Eve
   is taken with a Windows API), so not VISE's Linux build.
 - **[VISE](https://github.com/letilav0/VISE)**, the loader the plugin runs under (MIT): runner bundle
   0.9.5, whose core reports itself as 0.7.1.
-- **Spotify Premium**, Spotify's headless player **Soloist** and an API key for it from Spotify for
-  Developers. The settings page in the game leads you to both.
+- **The Spotify app for Windows**, for the way with nothing to set up (tried with the app from the
+  Microsoft Store).
+- For your library inside the game: **Spotify Premium**, Spotify's headless player **Soloist** and an
+  API key for it from Spotify for Developers. The settings page in the game leads you to both.
 - Windows. To build it yourself also [Rust](https://rustup.rs) and Python 3.11 or later; the
   [download](#install) needs neither.
 - A pad is optional; the mod was built and tried with an Xbox Series pad.

@@ -5,6 +5,10 @@
 //!   uishot demo <covers folder> <backdrop.png> <out folder>      the made-up library of `demo = yes`
 //!   uishot demo <covers folder> <backdrop.png> <out folder> <walk>   one picture per press of a walk:
 //!                                                    n next, p previous, t take, b back
+//!   uishot lite <covers folder> <backdrop.png> <out folder>      the pages of someone who has set nothing
+//!                                                    up: the Spotify app on the PC is the sound
+//!   uishot lite <covers folder> <backdrop.png> <out folder> real   the same, with what the Spotify app
+//!                                                    on this PC plays right now and its own cover
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,14 +16,17 @@ use std::time::{Duration, Instant};
 
 use spotify_radio::browse::{Asked, Browser, Key};
 use spotify_radio::covers::Covers;
+use spotify_radio::desktop::Desktop;
 use spotify_radio::library::{Library, Source};
 use spotify_radio::paint::Canvas;
 use spotify_radio::prefs::Prefs;
 use spotify_radio::screen::{self, HEIGHT, Hints, Look, Screen, Sprite, WIDTH, preview};
 use spotify_radio::setup::{self, Login, Player};
-use spotify_radio::soloist::Now;
+use spotify_radio::soloist::{App, Now};
 
 static STOP: AtomicBool = AtomicBool::new(false);
+/// Ends the look at the Spotify app that `lite ... real` takes.
+static STOP_APP: AtomicBool = AtomicBool::new(false);
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -28,7 +35,9 @@ fn main() {
         std::process::exit(1);
     }
     let demo = args[1] == "demo";
-    let library = Arc::new(if demo { Library::with(&spotify_radio::demo::lists()) } else { Library::new(Path::new(&args[1]), |text| println!("{text}")) });
+    // The lite pages are those of someone with no login: a login file that is not there.
+    let lite = args[1] == "lite";
+    let library = Arc::new(if demo { Library::with(&spotify_radio::demo::lists()) } else { Library::new(Path::new(if lite { "no login" } else { &args[1] }), |text| println!("{text}")) });
     let covers = Arc::new(Covers::new(args[2].clone().into()));
     for _ in 0..4 {
         let covers = covers.clone();
@@ -75,6 +84,53 @@ fn main() {
         println!("{}  ({} sprites)", file.display(), sprites.len());
     };
 
+    if lite {
+        let pad = Hints::pad();
+        let keyboard = Hints { moves: [",".into(), ".".into()], take: "P".into(), back: "F8".into(), hold: Default::default(), track: ["PgUp".into(), "PgDn".into()], volume: ["[".into(), "]".into()], said: String::new() };
+        let rows = |open: bool, take: &str| screen::lines(&[setup::app_row(&Player::Missing, open, take), setup::library_row(&Login::NoClient, take)], &prefs);
+        let mut playing = Now { album: "Currents".into(), app: App::Open, ..spotify_radio::demo::first() };
+        if args.get(5).is_some_and(|word| word == "real") {
+            // The app is only read: it is not turned down, started or paused for this.
+            let app = Arc::new(Desktop::new(out.join("no-note.txt"), 100, |text| println!("{text}")));
+            let reader = std::thread::spawn({
+                let app = app.clone();
+                move || app.run(&STOP_APP)
+            });
+            std::thread::sleep(Duration::from_secs(3));
+            playing = app.now();
+            if let Some((name, file)) = app.take_cover() {
+                covers.give(&name, file);
+            }
+            STOP_APP.store(true, Ordering::SeqCst);
+            let _ = reader.join();
+            println!("the Spotify app plays: {} - {} ({})", playing.by, playing.title, playing.album);
+        }
+        let home = Browser::on(spotify_radio::browse::HOME, connected.len());
+        let mut settings = Browser::on(spotify_radio::browse::SETTINGS, connected.len());
+        settings.press(Key::Next, &library);
+        let nothing = |app: App| Now { app, paused: true, ..Now::default() };
+        let sprites = settle(&mut screen, &|screen| screen.panel(&home, &library, &playing, &pad, &[], Look::of(&prefs)));
+        save("1-now-playing", &screen, &sprites);
+        let paused = Now { paused: true, ..playing.clone() };
+        let sprites = settle(&mut screen, &|screen| screen.panel(&home, &library, &paused, &keyboard, &[], Look::of(&prefs)));
+        save("2-now-playing-paused-keyboard", &screen, &sprites);
+        let lines = rows(true, "X");
+        let sprites = settle(&mut screen, &|screen| screen.panel(&settings, &library, &playing, &pad, &lines, Look::of(&prefs)));
+        save("3-settings", &screen, &sprites);
+        let sprites = settle(&mut screen, &|screen| screen.panel(&home, &library, &nothing(App::Closed), &pad, &[], Look::of(&prefs)));
+        save("4-open-spotify", &screen, &sprites);
+        let lines = rows(false, "P");
+        let sprites = settle(&mut screen, &|screen| screen.panel(&settings, &library, &nothing(App::Closed), &keyboard, &lines, Look::of(&prefs)));
+        save("5-settings-spotify-closed", &screen, &sprites);
+        let sprites = settle(&mut screen, &|screen| screen.panel(&home, &library, &nothing(App::Open), &pad, &[], Look::of(&prefs)));
+        save("6-nothing-playing", &screen, &sprites);
+        // A library connected while the sound is still the app's: Home is the library's, as ever.
+        let own = Arc::new(Library::with(&spotify_radio::demo::lists()));
+        let sprites = settle(&mut screen, &|screen| screen.panel(&home, &own, &playing, &pad, &[], Look::of(&prefs)));
+        save("7-with-a-library", &screen, &sprites);
+        STOP.store(true, Ordering::SeqCst);
+        return;
+    }
     let playing = if demo {
         spotify_radio::demo::first()
     } else {

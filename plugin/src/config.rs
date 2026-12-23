@@ -57,6 +57,8 @@ pub struct Config {
     /// The demo's library with something of it made out to play, and no Spotify at all: for a look at the
     /// panel before an account is set up, and for screenshots.
     pub demo: bool,
+    /// Until the own player is set up, the station plays what the Spotify app on this PC plays.
+    pub spotify_app: bool,
 }
 
 pub const FILE: &str = "spotify_radio.ini";
@@ -92,6 +94,7 @@ impl Default for Config {
             other_radios: true,
             spotify_logo: PathBuf::new(),
             demo: false,
+            spotify_app: true,
         }
     }
 }
@@ -155,6 +158,10 @@ impl Config {
             "# beside the game for it; its sound goes to the radio only, not to the speakers.".to_string(),
             format!("spotify = {}", yes(self.spotify)),
             format!("spotify_name = {}", self.spotify_name),
+            "# Until that player is set up (the Settings page in the game), the station plays what the".to_string(),
+            "# Spotify app on this PC plays: its sound goes to the radio, not to the speakers, while you".to_string(),
+            "# listen to the station. no: the Spotify app is never used.".to_string(),
+            format!("spotify_app = {}", yes(self.spotify_app)),
             "# The folder with bin\\soloist.exe, data\\ and cache\\. Empty: the folder soloist in the plugin's own.".to_string(),
             format!("spotify_folder = {}", self.spotify_folder.display()),
             "# The name of the car in the Spotify app's device list.".to_string(),
@@ -226,6 +233,7 @@ fn parse(text: &str) -> (Config, Vec<String>) {
             "spotify_volume" => config.spotify_volume = value.parse().ok().map_or(config.spotify_volume, |volume: u32| volume.min(100)),
             "spotify_gain" => config.spotify_gain = value.parse().ok().map_or(config.spotify_gain, |gain: f32| gain.clamp(-20.0, 10.0)),
             "spotify_logo" => config.spotify_logo = PathBuf::from(value),
+            "spotify_app" => config.spotify_app = unless_no,
             "other_radios" => config.other_radios = only_yes,
             "demo" => config.demo = only_yes,
             "debug" => config.debug = only_yes,
@@ -241,7 +249,7 @@ mod tests {
 
     #[test]
     fn the_file_written_reads_back_as_itself() {
-        let config = Config { play_pause: keys::SPACE, volume: -3.5, subtitles: false, subtitles_folder: "D:\\Subtitles".into(), debug: true, speaker: "Host".into(), speaker_always: false, speaker_color: "TEAL".into(), spotify: false, spotify_folder: "F:\\Soloist".into(), spotify_volume: 60, spotify_gain: -2.5, other_radios: false, spotify_logo: "D:\\Art\\mine.png".into(), demo: true, ..Config::default() };
+        let config = Config { play_pause: keys::SPACE, volume: -3.5, subtitles: false, subtitles_folder: "D:\\Subtitles".into(), debug: true, speaker: "Host".into(), speaker_always: false, speaker_color: "TEAL".into(), spotify: false, spotify_folder: "F:\\Soloist".into(), spotify_volume: 60, spotify_gain: -2.5, other_radios: false, spotify_logo: "D:\\Art\\mine.png".into(), demo: true, spotify_app: false, ..Config::default() };
         assert_eq!(parse(&config.write()), (config, Vec::new()));
         assert_eq!(parse(&Config::default().write()), (Config::default(), Vec::new()));
     }

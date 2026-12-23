@@ -1,5 +1,6 @@
 //! The Spotify station in the game: its lines on the radio menu, the pad and the keys while it is tuned in,
-//! and the subtitle line. The sound and the link to Spotify are `soloist`.
+//! and the subtitle line. The sound and the link to Spotify are `sound`: the own player, or until that is
+//! set up the Spotify app on this PC.
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -17,9 +18,10 @@ use crate::covers::Covers;
 use crate::larp::sprite::Picture;
 use crate::library::{Library, Source};
 use crate::plugin::{FIRST, LINE, RADIO, SPOTIFY_GAIN, SPOTIFY_TUNED};
+use crate::sound::Sound;
 use crate::prefs::{self, Prefs};
 use crate::screen::{self, HEIGHT, Hints, Look, Screen, WIDTH};
-use crate::soloist::{Link, Now, Soloist};
+use crate::soloist::{App, Link, Now};
 use crate::{folder, larp, subtitles, vicehook};
 
 const UPDATE_EVERY: Duration = Duration::from_millis(100);
@@ -35,8 +37,10 @@ const ACCOUNT_ROWS: usize = 2;
 
 pub struct Car {
     hash: u32,
-    soloist: Arc<Soloist>,
+    sound: Arc<Sound>,
     library: Arc<Library>,
+    /// Given the cover the Spotify app shows for what it plays.
+    covers: Arc<Covers>,
     /// Where the listener is in the library, under the radio menu.
     browser: Browser,
     /// None when nothing can be painted (the PC has none of the fonts): the radio menu's lines remain.
@@ -52,7 +56,7 @@ pub struct Car {
     tuned: bool,
     updated_at: Option<Instant>,
     /// What the radio menu's lines were last written for.
-    named: Option<(String, bool, bool, Link)>,
+    named: Option<(String, bool, bool, Link, App)>,
     chord: Chord,
     /// What was last seen playing, to say what comes next.
     seen: Option<(String, bool)>,
@@ -80,8 +84,8 @@ pub struct Car {
 
 impl Car {
     #[allow(clippy::too_many_arguments)]
-    pub fn new(hash: u32, soloist: Arc<Soloist>, library: Arc<Library>, covers: Arc<Covers>, can_say: bool, demo: bool, connect: Connect, prefs: Prefs, prefs_file: std::path::PathBuf) -> Car {
-        let screen = Screen::new(covers);
+    pub fn new(hash: u32, sound: Arc<Sound>, library: Arc<Library>, covers: Arc<Covers>, can_say: bool, demo: bool, connect: Connect, prefs: Prefs, prefs_file: std::path::PathBuf) -> Car {
+        let screen = Screen::new(covers.clone());
         if screen.is_none() {
             vicehook::log("Spotify: none of the fonts we draw with is on this PC: no library on screen, only the radio menu's lines");
         }
@@ -92,7 +96,7 @@ impl Car {
         library.recent();
         let browser = Browser::on(0, ACCOUNT_ROWS + prefs::ROWS);
         SPOTIFY_GAIN.store(prefs.gain().to_bits(), Ordering::SeqCst);
-        Car { hash, soloist, library, browser, screen, pictures: [None; 2], shown: false, repeat: None, subtitles: prefs.episodes() || prefs.songs(), can_say, tuned: false, updated_at: None, named: None, chord: Chord::default(), seen: None, said_until: None, cues: Default::default(), lyrics: crate::lyrics::Lyrics::new(folder::data().join("lyrics"), vicehook::log), awaited: false, line: None, handle: 0, demo: demo.then(|| (crate::demo::first(), Instant::now())), connect, landed: false, stood_in: false, toast: None, prefs, prefs_file }
+        Car { hash, sound, library, covers, browser, screen, pictures: [None; 2], shown: false, repeat: None, subtitles: prefs.episodes() || prefs.songs(), can_say, tuned: false, updated_at: None, named: None, chord: Chord::default(), seen: None, said_until: None, cues: Default::default(), lyrics: crate::lyrics::Lyrics::new(folder::data().join("lyrics"), vicehook::log), awaited: false, line: None, handle: 0, demo: demo.then(|| (crate::demo::first(), Instant::now())), connect, landed: false, stood_in: false, toast: None, prefs, prefs_file }
     }
 
     /// What plays right now: what Spotify says, or in the demo what is made out to play.
@@ -100,7 +104,7 @@ impl Car {
         match &self.demo {
             Some((now, since)) if !now.paused => Now { seconds: (now.seconds + since.elapsed().as_secs_f64()) % now.length.max(1.0), ..now.clone() },
             Some((now, _)) => now.clone(),
-            None => self.soloist.now(),
+            None => self.sound.now(),
         }
     }
 
@@ -113,7 +117,7 @@ impl Car {
             self.update(config, &now, wheel_held);
         }
         for uri in self.library.take_not_started() {
-            self.soloist.play(&uri);
+            self.sound.play(&uri);
         }
         let shown = wheel_held && self.tuned;
         if shown != self.shown {
@@ -149,6 +153,11 @@ impl Car {
 
     /// Notes whether the car is tuned in to the station and keeps its two lines on the radio menu.
     fn update(&mut self, config: &Config, now: &Now, wheel_held: bool) {
+        // Where the sound comes from is chosen anew: the own player may have come up, or gone.
+        self.sound.choose();
+        if let Some((name, file)) = self.sound.take_cover() {
+            self.covers.give(&name, file);
+        }
         if config.debug
             && let Ok(asked) = std::fs::read_to_string(folder::data().join(TUNE_FILE))
         {
@@ -171,22 +180,13 @@ impl Car {
             SPOTIFY_TUNED.store(tuned, Ordering::SeqCst);
             vicehook::log(if tuned { "Spotify: tuned in" } else { "Spotify: tuned out" });
         }
-        let link = if self.demo.is_some() { Link::Ready } else { self.soloist.link() };
+        let link = if self.demo.is_some() { Link::Ready } else { self.sound.link() };
         // The menu reads its lines when it opens: they are written again then.
-        let named = Some((now.uri.clone(), now.paused, wheel_held, link.clone()));
+        let named = Some((now.uri.clone(), now.paused, wheel_held, link.clone(), now.app));
         if self.named == named {
             return;
         }
-        let first = match &link {
-            Link::Ready if now.uri.is_empty() => "Pick something to play".to_string(),
-            // One line at most: the panel under the menu says the rest.
-            Link::Ready => now.title.chars().take(TITLE_LETTERS).collect(),
-            Link::Starting => "Starting Spotify".to_string(),
-            Link::NeedsPairing => format!("Pick {} once in the Spotify app's device list", config.spotify_device),
-            Link::Missing(_) => "Set up the Spotify player in Settings".to_string(),
-            Link::NeedsKey => "Give Spotify its key in Settings".to_string(),
-            Link::Down(_) => "Spotify is not answering".to_string(),
-        };
+        let first = first_line(now, &link, &config.spotify_device);
         // What the buttons do is said in the panel; without one (no font), who it is by.
         let second = if self.screen.is_some() { " ".to_string() } else { now.by.clone() };
         if radio.show_song(self.hash, &cues::clean(&first), &second) {
@@ -258,22 +258,24 @@ impl Car {
             return Some(said);
         }
         match asked {
+            // The Spotify app plays what is picked in it: Windows' media controls start nothing by name.
+            Asked::Play { .. } if self.sound.from() != App::NotUsed => Some("Pick it in the Spotify app, or set up the Spotify player in Settings".to_string()),
             Asked::Play { uri, context, title } => {
                 vicehook::log(&format!("Spotify: picked {title} ({uri}){}", context.as_ref().map(|context| format!(" in {context}")).unwrap_or_default()));
                 if context.is_some_and(|context| self.library.play_in(&context, &uri, &config.spotify_device)) {
-                    self.soloist.started();
+                    self.sound.started();
                 } else {
-                    self.soloist.play(&uri);
+                    self.sound.play(&uri);
                 }
                 Some(format!("Playing {title}"))
             }
-            Asked::Shuffle => Some(match self.soloist.toggle_shuffle() {
+            Asked::Shuffle => Some(match self.sound.toggle_shuffle() {
                 Some(on) => format!("Shuffle {}", if on { "on" } else { "off" }),
                 None => "No shuffle for what is playing".to_string(),
             }),
             Asked::Pause => {
-                let paused = self.soloist.toggle_pause();
-                Some(format!("{}  -  {}", if paused { "Paused" } else { "Playing" }, place(&self.soloist.now())))
+                let paused = self.sound.toggle_pause();
+                Some(format!("{}  -  {}", if paused { "Paused" } else { "Playing" }, place(&self.sound.now())))
             }
             Asked::Nothing | Asked::Setting(_) => None,
         }
@@ -309,16 +311,18 @@ impl Car {
             let asked = keyboard.fresh().contains(&config.tune_in) && FIRST.load(Ordering::SeqCst) == self.hash;
             return (asked && !larp::tune_in(self.hash)).then(|| format!("{}: get in a vehicle with a radio first", config.spotify_name));
         }
-        let soloist = self.soloist.clone();
+        let sound = self.sound.clone();
         let seek = |forward: bool| {
-            soloist.seek_by(if forward { config.seek_seconds } else { -config.seek_seconds });
-            format!("{}{} s  -  {}", if forward { '+' } else { '-' }, config.seek_seconds, time(&soloist.now()))
+            if !sound.seek_by(if forward { config.seek_seconds } else { -config.seek_seconds }) {
+                return "The Spotify app does not let this be moved in".to_string();
+            }
+            format!("{}{} s  -  {}", if forward { '+' } else { '-' }, config.seek_seconds, time(&sound.now()))
         };
         let skip = |forward: bool| {
-            soloist.skip(forward);
+            sound.skip(forward);
             (if forward { "Next" } else { "Previous" }).to_string()
         };
-        let volume = |up: bool| format!("Volume {}", soloist.step_volume(up));
+        let volume = |up: bool| format!("Volume {}", sound.step_volume(up));
         let mut said = None;
         for key in keyboard.fresh() {
             let key = *key;
@@ -332,8 +336,8 @@ impl Car {
             } else if wheel_held && (key == config.play_pause || key == config.panel) {
                 said = self.press(if key == config.panel { Key::Back } else { Key::Take }, config);
             } else if key == config.play_pause {
-                let paused = soloist.toggle_pause();
-                said = Some(format!("{}  -  {}", if paused { "Paused" } else { "Playing" }, place(&soloist.now())));
+                let paused = sound.toggle_pause();
+                said = Some(format!("{}  -  {}", if paused { "Paused" } else { "Playing" }, place(&sound.now())));
             } else if key == config.back || key == config.forward {
                 said = Some(seek(key == config.forward));
             }
@@ -464,6 +468,24 @@ impl Car {
     }
 }
 
+/// The radio menu's own line for the station: the song, or what has to be done before there is one.
+fn first_line(now: &Now, link: &Link, device: &str) -> String {
+    // One line at most: the panel under the menu says the rest.
+    let title = || now.title.chars().take(TITLE_LETTERS).collect::<String>();
+    match (now.app, link) {
+        (App::Closed, _) => "Open Spotify on this PC".to_string(),
+        (App::Open, _) if now.uri.is_empty() => "Play something in the Spotify app".to_string(),
+        (App::Open, _) => title(),
+        (App::NotUsed, Link::Ready) if now.uri.is_empty() => "Pick something to play".to_string(),
+        (App::NotUsed, Link::Ready) => title(),
+        (App::NotUsed, Link::Starting) => "Starting Spotify".to_string(),
+        (App::NotUsed, Link::NeedsPairing) => format!("Pick {device} once in the Spotify app's device list"),
+        (App::NotUsed, Link::Missing(_)) => "Set up the Spotify player in Settings".to_string(),
+        (App::NotUsed, Link::NeedsKey) => "Give Spotify its key in Settings".to_string(),
+        (App::NotUsed, Link::Down(_)) => "Spotify is not answering".to_string(),
+    }
+}
+
 /// "Tame Impala  -  Let It Happen"
 fn place(now: &Now) -> String {
     if now.by.is_empty() { now.title.clone() } else { format!("{}  -  {}", now.by, now.title) }
@@ -472,4 +494,25 @@ fn place(now: &Now) -> String {
 /// "1:02 / 7:47"
 fn time(now: &Now) -> String {
     format!("{} / {}", clock(now.seconds), clock(now.length))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_radio_menus_line_is_the_song_or_what_has_to_be_done_first() {
+        let song = Now { uri: "x".into(), title: "A song with a name that goes on and on and on for ever".into(), ..Now::default() };
+        let line = |now: &Now, link: Link| first_line(now, &link, "the car");
+        assert_eq!(line(&song, Link::Ready), "A song with a name that goes on and on a");
+        assert_eq!(line(&Now::default(), Link::Ready), "Pick something to play");
+        assert_eq!(line(&Now::default(), Link::Missing("gone".into())), "Set up the Spotify player in Settings");
+        assert_eq!(line(&Now::default(), Link::NeedsPairing), "Pick the car once in the Spotify app's device list");
+        // With the Spotify app as the sound, the own player missing is nothing to say.
+        let from_app = |app: App, now: &Now| Now { app, ..now.clone() };
+        assert_eq!(line(&from_app(App::Open, &song), Link::Missing("gone".into())), "A song with a name that goes on and on a");
+        assert_eq!(line(&from_app(App::Open, &Now::default()), Link::NeedsKey), "Play something in the Spotify app");
+        assert_eq!(line(&from_app(App::Closed, &Now::default()), Link::Missing("gone".into())), "Open Spotify on this PC");
+        assert_eq!((place(&song).len(), time(&Now { seconds: 62.0, length: 467.0, ..Now::default() })), (54, "1:02 / 7:47".to_string()));
+    }
 }

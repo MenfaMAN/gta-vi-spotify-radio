@@ -11,7 +11,8 @@ use std::time::{Duration, Instant};
 use crate::clipboard;
 use crate::library::Library;
 use crate::setup::{self, Login, Player, Row, Step};
-use crate::soloist::{Link, Soloist};
+use crate::soloist::{App, Link};
+use crate::sound::Sound;
 use crate::webapi;
 
 const NO_WINDOW: u32 = 0x0800_0000;
@@ -39,7 +40,8 @@ struct Work {
 }
 
 pub struct Connect {
-    soloist: Arc<Soloist>,
+    /// The station's sound: the own player these steps set up, and the Spotify app that serves until then.
+    sound: Arc<Sound>,
     library: Arc<Library>,
     /// Holds the player (`bin`, `data`), the login file and the client id.
     folder: PathBuf,
@@ -56,16 +58,16 @@ pub struct Connect {
 }
 
 impl Connect {
-    pub fn new(soloist: Arc<Soloist>, library: Arc<Library>, folder: PathBuf, login_file: PathBuf, device: String, demo: bool, log: fn(&str)) -> Connect {
+    pub fn new(sound: Arc<Sound>, library: Arc<Library>, folder: PathBuf, login_file: PathBuf, device: String, demo: bool, log: fn(&str)) -> Connect {
         let client = std::fs::read_to_string(folder.join(CLIENT_FILE)).ok().and_then(|text| setup::client_id(&text));
-        Connect { soloist, library, folder, login_file, device, client, helper: None, work: Arc::default(), looked_at: Instant::now(), demo, log }
+        Connect { sound, library, folder, login_file, device, client, helper: None, work: Arc::default(), looked_at: Instant::now(), demo, log }
     }
 
     fn player(&self) -> Player {
         if self.demo {
             return Player::Ready;
         }
-        match self.soloist.link() {
+        match self.sound.link() {
             Link::Missing(_) => Player::Missing,
             Link::NeedsKey => Player::NeedsKey,
             Link::Starting => Player::Starting,
@@ -91,24 +93,37 @@ impl Connect {
     }
 
     /// Something is missing that only the listener can bring: the settings are where they should look.
-    /// A player that is starting, or a login under way, is no such thing.
+    /// A player that is starting, or a login under way, is no such thing; nor is anything while the
+    /// station takes its sound from the Spotify app: Home says what plays, or to open the app.
     pub fn wants_the_listener(&self) -> bool {
-        matches!(self.player(), Player::Missing | Player::NeedsKey | Player::NeedsPairing) || matches!(self.login(), Login::NoClient | Login::HasClient | Login::Failed(_))
+        needs_the_listener(self.sound.from(), &self.player(), &self.login())
     }
 
     /// The two account rows of the Settings page. `take` names the button that takes a row.
     pub fn rows(&self, take: &str) -> [Row; 2] {
         let folder = self.folder.join("bin");
-        [setup::player_row(&self.player(), take, &self.device, &folder.display().to_string()), setup::library_row(&self.login(), take)]
+        let player = match self.sound.from() {
+            App::NotUsed => setup::player_row(&self.player(), take, &self.device, &folder.display().to_string()),
+            app => setup::app_row(&self.player(), app == App::Open, take),
+        };
+        [player, setup::library_row(&self.login(), take)]
     }
+}
 
+/// Whether the menu opens on the settings: with the sound coming from the own player (`app` not used),
+/// when something of the account is missing that only the listener can bring.
+fn needs_the_listener(app: App, player: &Player, login: &Login) -> bool {
+    app == App::NotUsed && (matches!(player, Player::Missing | Player::NeedsKey | Player::NeedsPairing) || matches!(login, Login::NoClient | Login::HasClient | Login::Failed(_)))
+}
+
+impl Connect {
     /// Once a frame: what steps on other threads came to, to be told to the listener.
     pub fn frame(&mut self) -> Option<String> {
         if self.looked_at.elapsed() >= LOOK_EVERY {
             self.looked_at = Instant::now();
             if self.player() == Player::Missing {
                 // The listener may have unpacked the player by now.
-                self.soloist.wake();
+                self.sound.own().wake();
             }
             // The helper has the app's id: the login follows without another press.
             if self.client.is_none() && self.helper.is_some() {
@@ -162,7 +177,7 @@ impl Connect {
             Step::TakeKey(key) => {
                 // The key does not stay on the clipboard for the next paste.
                 clipboard::clear();
-                let (soloist, work) = (self.soloist.clone(), self.work.clone());
+                let (soloist, work) = (self.sound.own().clone(), self.work.clone());
                 std::thread::spawn(move || {
                     let said = match soloist.save_key(&key) {
                         Ok(()) => "The key is saved: the player starts".to_string(),
@@ -287,6 +302,19 @@ fn short(why: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_menu_opens_on_the_settings_only_when_the_own_player_is_the_sound_and_lacks_something() {
+        let (connected, none) = (Login::Connected("ada".into()), Login::NoClient);
+        // The first day as it was: nothing set up and no Spotify app to play from.
+        assert!(needs_the_listener(App::NotUsed, &Player::Missing, &none));
+        assert!(needs_the_listener(App::NotUsed, &Player::Ready, &none) && needs_the_listener(App::NotUsed, &Player::NeedsPairing, &connected));
+        assert!(!needs_the_listener(App::NotUsed, &Player::Ready, &connected) && !needs_the_listener(App::NotUsed, &Player::Starting, &Login::Waiting));
+        // The Spotify app is the sound: Home, whether the app plays or has to be opened first.
+        for app in [App::Open, App::Closed] {
+            assert!(!needs_the_listener(app, &Player::Missing, &none) && !needs_the_listener(app, &Player::NeedsKey, &Login::Failed("refused".into())));
+        }
+    }
 
     #[test]
     fn a_failure_is_said_in_a_few_words() {

@@ -17,7 +17,7 @@ use crate::paint::{Canvas, Color, Face, Fonts, WHITE, clock};
 use crate::browse::TILE_ROWS;
 use crate::prefs::{ACCENTS, Prefs};
 use crate::setup;
-use crate::soloist::Now;
+use crate::soloist::{App, Now};
 use crate::webapi::Entry;
 
 /// The screen as it is laid out here; the game stretches it over its own.
@@ -82,6 +82,13 @@ const WASH_PLAIN: [u8; 3] = [83, 83, 83];
 const WASH_LIKED: [u8; 3] = [80, 56, 160];
 /// Letters of what was just done that the foot of the panel has room for.
 const SAID_LETTERS: usize = 96;
+/// Home while the Spotify app on this PC is the sound and no library is connected: what plays, large.
+/// Its cover, where the words beside it begin, the bar of how far it is, and the line under it all.
+const PLAYING_TOP: i32 = GRID_TOP + 60;
+const PLAYING_COVER: u32 = 360;
+const PLAYING_TEXT: i32 = LEFT + PLAYING_COVER as i32 + 40;
+const PLAYING_BAR: i32 = PLAYING_TOP + PLAYING_COVER as i32 - 40;
+const PLAYING_FOOT: i32 = PLAYING_TOP + PLAYING_COVER as i32 + 76;
 /// The rows of the settings, under the tabs.
 const SETTING: i32 = 82;
 const SWATCH: i32 = 26;
@@ -223,6 +230,8 @@ impl Screen {
         let at_home = browser.tab == HOME && browser.detail.is_none();
         let fresh = self.covers_due();
         let shelves = if at_home { home(library) } else { Vec::new() };
+        // With the Spotify app as the sound and no library to show, Home is what the app plays.
+        let playing_page = at_home && now.app != App::NotUsed && shelves.is_empty();
         let cards: Vec<Entry> = if at_home { shelves.iter().flat_map(|shelf| shelf.cards.iter().cloned()).collect() } else { browser.cards(library) };
         // On Home: the part the listener is in, which one of it they are on, and how far that scrolls the page.
         let (on_shelf, on_slot) = shelf_of(&shelves, browser.at().min(cards.len().saturating_sub(1)));
@@ -234,7 +243,7 @@ impl Screen {
             _ if at_home => format!("home {scroll} {}", library.lacks_recent()),
             _ => format!("{} {} {}", browser.tab, browser.first_row(), cards.len()),
         };
-        let painted_for = format!("{view} {} {} {} {} {} {} {} {hints:?} {accent:?}", settings && !browser.on_now, library.version(), now.uri, now.paused, now.shuffle, now.cover, now.episode);
+        let painted_for = format!("{view} {} {} {} {} {} {} {} {:?} {playing_page} {hints:?} {accent:?}", settings && !browser.on_now, library.version(), now.uri, now.paused, now.shuffle, now.cover, now.episode, now.app);
         if painted_for != self.painted_for || fresh {
             self.painted_for = painted_for;
             let Layer { canvas, version, .. } = &mut self.layers[PAGE];
@@ -248,10 +257,14 @@ impl Screen {
                 _ => {
                     if let Some(first) = cards.first().filter(|_| at_home) {
                         paint_wash(canvas, &self.covers, &small(first), TILE[1] as u32);
+                    } else if playing_page && !now.cover.is_empty() {
+                        paint_wash(canvas, &self.covers, &Entry { image: now.cover.clone(), ..Entry::default() }, NOW_COVER);
                     }
                     paint_tabs(canvas, &self.fonts, browser.tab, accent);
                     if settings {
                         paint_settings(canvas, &self.fonts, lines, accent);
+                    } else if playing_page {
+                        paint_playing(canvas, &self.fonts, &self.covers, now, accent);
                     } else if at_home {
                         paint_home(canvas, &self.fonts, &self.covers, &shelves, scroll, library);
                     } else {
@@ -296,6 +309,10 @@ impl Screen {
         if !now.uri.is_empty() {
             let [x, y, w, _] = on_screen([(NOW[0] + NOW_PAD) as f32, (NOW[1] + NOW_PAD + NOW_COVER as i32 + 104) as f32, NOW_COVER as f32, 0.0]);
             sprites.extend(progress(now, [x, y, w], accent));
+            if playing_page {
+                let [x, y, w, _] = on_screen([PLAYING_TEXT as f32, PLAYING_BAR as f32, (RIGHT - PLAYING_TEXT) as f32, 0.0]);
+                sprites.extend(progress(now, [x, y, w], accent));
+            }
         }
         sprites
     }
@@ -460,21 +477,60 @@ fn paint_now(canvas: &mut Canvas, fonts: &Fonts, covers: &Covers, now: &Now, acc
     if now.uri.is_empty() {
         canvas.round([x, y, NOW_COVER as i32, NOW_COVER as i32], 10.0, NO_COVER);
         logo(canvas, left + (room - 120.0) / 2.0, y as f32 + (room - 120.0) / 2.0, 120.0);
-        canvas.text(fonts, Face::Bold, 24.0, left, under + 40.0, WHITE, "Nothing is playing");
-        canvas.text(fonts, Face::Regular, 18.0, left, under + 70.0, GREY, "Pick something on the right");
+        let (what, how) = match now.app {
+            App::NotUsed => ("Nothing is playing", "Pick something on the right"),
+            App::Open => ("Nothing is playing", "Play something in the Spotify app"),
+            App::Closed => ("Spotify is not open", "Open Spotify on this PC"),
+        };
+        canvas.text(fonts, Face::Bold, 24.0, left, under + 40.0, WHITE, what);
+        canvas.text(fonts, Face::Regular, 18.0, left, under + 70.0, GREY, how);
         return;
     }
     let playing = Entry { image: now.cover.clone(), ..Entry::default() };
     cover(canvas, covers, &playing, x, y, NOW_COVER, 10.0);
     canvas.text_in(fonts, Face::Bold, 24.0, left, under + 40.0, room, WHITE, &cues::clean(&now.title));
     canvas.text_in(fonts, Face::Regular, 18.0, left, under + 70.0, room, GREY, &cues::clean(&now.by));
-    let state = match (now.paused, now.shuffle) {
+    canvas.text_mid(fonts, Face::Bold, 17.0, left + room / 2.0, under + 170.0, if now.paused { WHITE } else { accent }, state_of(now));
+}
+
+/// Whether what plays is paused or shuffled, in a word or two; nothing when it just plays.
+fn state_of(now: &Now) -> &'static str {
+    match (now.paused, now.shuffle) {
         (true, true) => "Paused  \u{2022}  Shuffle on",
         (true, false) => "Paused",
         (false, true) => "Shuffle on",
         (false, false) => "",
-    };
-    canvas.text_mid(fonts, Face::Bold, 17.0, left + room / 2.0, under + 170.0, if now.paused { WHITE } else { accent }, state);
+    }
+}
+
+/// Home while the Spotify app on this PC is the station's sound and no library is connected: what the app
+/// plays, large, or what to do so that it plays. The bar of how far it is and its clocks are sprites laid
+/// over this.
+fn paint_playing(canvas: &mut Canvas, fonts: &Fonts, covers: &Covers, now: &Now, accent: Color) {
+    let (left, right, middle) = (LEFT as f32, RIGHT as f32, (LEFT + RIGHT) as f32 / 2.0);
+    let foot = "Your playlists, podcasts and albums appear here once the library is connected in Settings.";
+    canvas.text_mid(fonts, Face::Regular, 18.0, middle, PLAYING_FOOT as f32, GREY, foot);
+    if now.uri.is_empty() {
+        let (what, how) = match now.app {
+            App::Closed => ("Open Spotify on this PC", "The station plays what the Spotify app plays: start the app and pick something in it."),
+            _ => ("Play something in the Spotify app", "The station plays what the Spotify app on this PC plays."),
+        };
+        logo(canvas, middle - 48.0, (PLAYING_TOP + 56) as f32, 96.0);
+        canvas.text_mid(fonts, Face::Bold, 34.0, middle, (PLAYING_TOP + 216) as f32, WHITE, what);
+        canvas.text_mid(fonts, Face::Regular, 20.0, middle, (PLAYING_TOP + 256) as f32, GREY, how);
+        return;
+    }
+    canvas.text(fonts, Face::Bold, 24.0, left, (GRID_TOP + 30) as f32, WHITE, "Now playing");
+    let from = "From the Spotify app on this PC";
+    canvas.text(fonts, Face::Regular, 16.0, right - fonts.width(Face::Regular, 16.0, from), (GRID_TOP + 30) as f32, GREY, from);
+    cover(canvas, covers, &Entry { image: now.cover.clone(), ..Entry::default() }, LEFT, PLAYING_TOP, PLAYING_COVER, 12.0);
+    let (x, room) = (PLAYING_TEXT as f32, (RIGHT - PLAYING_TEXT) as f32);
+    let title = cues::clean(&now.title);
+    let size = if fonts.width(Face::Bold, 44.0, &title) <= room { 44.0 } else { 32.0 };
+    canvas.text_in(fonts, Face::Bold, size, x, (PLAYING_TOP + 64) as f32, room, WHITE, &title);
+    canvas.text_in(fonts, Face::Regular, 26.0, x, (PLAYING_TOP + 112) as f32, room, WHITE, &cues::clean(&now.by));
+    canvas.text_in(fonts, Face::Regular, 20.0, x, (PLAYING_TOP + 150) as f32, room, GREY, &cues::clean(&now.album));
+    canvas.text(fonts, Face::Bold, 17.0, x, (PLAYING_BAR - 28) as f32, if now.paused { WHITE } else { accent }, state_of(now));
 }
 
 /// The kinds along the top, the one in view filled.
@@ -888,6 +944,10 @@ mod tests {
         let setting = setting_rect(2 + crate::prefs::ROWS - 1);
         assert!(setting[1] + setting[3] <= HINTS_TOP as f32 && setting_rect(0)[1] >= (TAB_TOP + TAB_HEIGHT) as f32);
         assert!(PANEL_AT[0] + PANEL[0] as f32 <= WIDTH && PANEL_AT[1] + PANEL[1] as f32 <= HEIGHT);
+        // What the Spotify app plays, large: the clocks end with the cover, the line under it is clear of both it and the hints.
+        let cover_foot = PLAYING_TOP + PLAYING_COVER as i32;
+        assert!(PLAYING_BAR + 12 + DIGIT[1] as i32 <= cover_foot && cover_foot + 40 <= PLAYING_FOOT && PLAYING_FOOT + 20 <= HINTS_TOP && PLAYING_TEXT + 600 <= RIGHT);
+        assert_eq!((state_of(&Now::default()), state_of(&Now { paused: true, ..Now::default() })), ("", "Paused"));
         assert_eq!(date("2026-01-02"), "Jan 2, 2026");
         assert_eq!(date("2026"), "2026");
     }

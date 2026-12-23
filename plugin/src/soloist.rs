@@ -7,7 +7,6 @@
 //! - What plays and the controls go over Soloist's local WebSocket.
 //! - Pairing with the account is done once, outside the game (`soloist.exe --pair`).
 
-use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::io::ErrorKind;
 use std::net::TcpStream;
@@ -22,23 +21,16 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde_json::{Value, json};
 use tungstenite::Message;
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
-use windows::Win32::Media::Audio::{DEVICE_STATE_ACTIVE, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator, eRender};
-use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx};
+use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
 use windows::Win32::System::JobObjects::{AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation, SetInformationJobObject};
 use windows::Win32::System::Threading::{OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, QueryFullProcessImageNameW, TerminateProcess};
-use windows::core::{GUID, Interface, PWSTR};
+use windows::core::PWSTR;
 
 use crate::audio::{CHANNELS, RATE};
+use crate::tap::{self, Held, QUIET};
 
 const PROGRAM: &str = "soloist.exe";
 const NO_WINDOW: u32 = 0x0800_0000;
-/// The child's session volume on Windows: 80 dB down, which no speaker makes audible.
-const QUIET: f32 = 0.0001;
-/// Audio held before the game is given any, and after it ran dry.
-const READY: usize = RATE as usize * 15 / 100;
-/// More than this is never held: the oldest goes (the game stopped asking for a moment).
-const HELD_MOST: usize = RATE as usize * 6 / 10;
-const LISTENING: Duration = Duration::from_millis(400);
 /// How the sound flowed is written to the log this often while someone listens.
 const FLOW_EVERY: Duration = Duration::from_secs(60);
 /// With nothing gone wrong, only every so many of those.
@@ -92,6 +84,22 @@ pub struct Now {
     /// The game took audio within the last moment: someone is listening.
     pub heard: bool,
     pub ready: bool,
+    /// The record it is on, where that is known.
+    pub album: String,
+    /// Where the Spotify app on this PC stands, when the station takes its sound from it.
+    pub app: App,
+}
+
+/// The Spotify app on this PC as the station's sound, for someone who has not set the own player up.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum App {
+    /// The station plays through the own player, as it does once that is set up.
+    #[default]
+    NotUsed,
+    /// The app is not running on this PC.
+    Closed,
+    /// The app runs: what it plays is what the station plays.
+    Open,
 }
 
 pub struct Settings {
@@ -108,13 +116,9 @@ pub struct Settings {
 #[derive(Default)]
 struct Inner {
     link: Option<Link>,
-    queue: VecDeque<i16>,
-    /// The game is being given audio (enough was held); false after it ran dry.
-    flowing: bool,
-    filled_at: Option<Instant>,
-    /// When the listener's own radio last asked: only that takes the account's playback over.
-    own_at: Option<Instant>,
-    flow: Flow,
+    /// What was taken of the child's sound and who asked for it: only the listener's own radio takes
+    /// the account's playback over.
+    sound: Held,
     /// The quality Spotify says it streams at.
     tier: String,
     logged_in: bool,
@@ -133,31 +137,6 @@ struct Inner {
     /// The listener paused it themselves: it stays paused when they come back.
     held_by_listener: bool,
     wanted_volume: u32,
-}
-
-/// How the sound flowed to the game since this was last written to the log.
-#[derive(Debug, Default, PartialEq)]
-struct Flow {
-    /// Times the game asked while the sound flowed.
-    asked: u32,
-    /// The least and the most that was held when it asked, in samples.
-    held: (usize, usize),
-    /// Times too little was held, so that the game got silence until enough was held again.
-    dry: u32,
-    /// Samples thrown away because too much was held.
-    thrown: usize,
-}
-
-impl Flow {
-    fn note(&mut self, held: usize) {
-        self.held = if self.asked == 0 { (held, held) } else { (self.held.0.min(held), self.held.1.max(held)) };
-        self.asked += 1;
-    }
-
-    fn told(&self) -> String {
-        let ms = |samples: usize| samples / CHANNELS * 1000 / RATE as usize;
-        format!("Spotify: sound: asked for {} times, {} to {} ms held, ran dry {} times, {} ms thrown away", self.asked, ms(self.held.0), ms(self.held.1), self.dry, ms(self.thrown))
-    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -193,48 +172,14 @@ impl Soloist {
     /// The game wants `out.len() / 2` frames now, for the listener's `own` radio or for another one near
     /// them. Never waits: what is not ready is silence.
     pub fn fill(&self, out: &mut [i16], own: bool) {
-        let mut inner = self.inner();
-        let now = Instant::now();
-        inner.filled_at = Some(now);
-        if own {
-            inner.own_at = Some(now);
-        }
-        let reserve = READY * CHANNELS;
-        if !inner.flowing && inner.queue.len() >= reserve {
-            inner.flowing = true;
-        }
-        if !inner.flowing {
-            return out.fill(0);
-        }
-        let held = inner.queue.len();
-        inner.flow.note(held);
-        let wanted = out.len();
-        if held >= wanted {
-            for (to, from) in out.iter_mut().zip(inner.queue.drain(..wanted)) {
-                *to = from;
-            }
-            return;
-        }
-        // More is asked for than is held (a radio just switched on asks for half a second at once):
-        // silence first, then what is held beyond the reserve, so that it joins what comes after it.
-        // With the reserve gone too, the flow starts over once enough is held again.
-        let give = held.saturating_sub(reserve) / CHANNELS * CHANNELS;
-        let silent = out.len() - give;
-        out[..silent].fill(0);
-        for (to, from) in out[silent..].iter_mut().zip(inner.queue.drain(..give)) {
-            *to = from;
-        }
-        if inner.queue.len() < reserve {
-            inner.flowing = false;
-            inner.flow.dry += 1;
-        }
+        self.inner().sound.fill(out, own);
     }
 
     pub fn now(&self) -> Now {
         let inner = self.inner();
         let (at, stamp, speed) = inner.position;
         let moved = if inner.status == "playing" { (unix_ms() - stamp).max(0.0) * speed } else { 0.0 };
-        let behind = CAPTURE_BEHIND_MS + (inner.queue.len() / CHANNELS) as f64 * 1000.0 / RATE as f64;
+        let behind = CAPTURE_BEHIND_MS + (inner.sound.len() / CHANNELS) as f64 * 1000.0 / RATE as f64;
         Now {
             uri: inner.item.uri.clone(),
             title: inner.item.title.clone(),
@@ -246,8 +191,10 @@ impl Soloist {
             shuffle: inner.shuffle,
             volume: inner.wanted_volume,
             cover: inner.item.cover.clone(),
-            heard: inner.filled_at.is_some_and(|at| at.elapsed() < LISTENING),
+            heard: inner.sound.listening(),
             ready: inner.link == Some(Link::Ready),
+            album: String::new(),
+            app: App::NotUsed,
         }
     }
 
@@ -275,8 +222,7 @@ impl Soloist {
         let mut inner = self.inner();
         // Shown at once; Soloist says where it really is when the seek is done.
         inner.position = (to as f64, unix_ms(), inner.position.2);
-        inner.queue.clear();
-        inner.flowing = false;
+        inner.sound.clear();
         inner.commands.push(json!({ "type": "command", "command": "seek", "position_ms": to }));
     }
 
@@ -333,8 +279,8 @@ impl Soloist {
             self.pid.store(0, Ordering::SeqCst);
             {
                 let mut inner = self.inner();
-                inner.queue.clear();
-                (inner.logged_in, inner.asked_in, inner.active, inner.flowing) = (false, false, false, false);
+                inner.sound.clear();
+                (inner.logged_in, inner.asked_in, inner.active) = (false, false, false);
                 inner.status.clear();
             }
             let until = Instant::now() + wait;
@@ -404,46 +350,9 @@ impl Soloist {
     }
 
     fn capture_of(&self, pid: u32, stop: &AtomicBool) -> Result<(), Box<dyn std::error::Error>> {
-        let format = wasapi::WaveFormat::new(32, 32, wasapi::SampleType::Float, RATE as usize, CHANNELS, None);
-        let mut client = wasapi::AudioClient::new_application_loopback_client(pid, true)?;
-        client.initialize_client(&format, wasapi::Direction::Capture, wasapi::StreamMode::EventsShared { autoconvert: true, buffer_duration_hns: 0 }, None)?;
-        let event = client.set_get_eventhandle()?;
-        let capture = client.get_audiocaptureclient()?;
-        let block = CHANNELS * 4;
-        let mut buffer = vec![0u8; RATE as usize * block];
-        let mut samples: Vec<i16> = Vec::new();
-        client.start_stream()?;
-        (self.log)(&format!("Spotify: taking the sound of process {pid}"));
-        while !stop.load(Ordering::SeqCst) && self.pid.load(Ordering::SeqCst) == pid {
-            let _ = event.wait_for_event(50);
-            let gain = f32::from_bits(self.gain.load(Ordering::Relaxed));
-            samples.clear();
-            while capture.get_next_packet_size()?.is_some_and(|frames| frames > 0) {
-                let (frames, _) = capture.read_from_device(&mut buffer)?;
-                if frames == 0 {
-                    break;
-                }
-                samples.extend(buffer[..frames as usize * block].chunks_exact(4).map(|sample| to_i16(f32::from_le_bytes([sample[0], sample[1], sample[2], sample[3]]) * gain)));
-            }
-            if samples.is_empty() {
-                continue;
-            }
-            let mut inner = self.inner();
-            if !inner.filled_at.is_some_and(|at| at.elapsed() < LISTENING) {
-                // Nobody listens: nothing is kept, so that what is heard next is what plays then.
-                inner.queue.clear();
-                inner.flowing = false;
-                continue;
-            }
-            inner.queue.extend(&samples);
-            if inner.queue.len() > HELD_MOST * CHANNELS {
-                let over = inner.queue.len() - READY * CHANNELS;
-                inner.queue.drain(..over);
-                inner.flow.thrown += over;
-            }
-        }
-        client.stop_stream()?;
-        Ok(())
+        let keep = || !stop.load(Ordering::SeqCst) && self.pid.load(Ordering::SeqCst) == pid;
+        let gain = || f32::from_bits(self.gain.load(Ordering::Relaxed));
+        tap::capture(pid, self.log, &keep, &gain, &mut |samples| self.inner().sound.take(samples))
     }
 
     /// One life of the child: started, linked, served until `stop` (Ok) or until it fails (Err, with why).
@@ -528,7 +437,8 @@ impl Soloist {
             }
             if quieted_at.is_none_or(|at| at.elapsed() >= QUIET_EVERY) {
                 quieted_at = Some(Instant::now());
-                if let Some(volume) = quieten(child.id()) {
+                let child = child.id();
+                if let Some(volume) = tap::turn_down(&|pid| pid == child).map(|down| down.now) {
                     self.gain.store((1.0 / volume.max(QUIET / 10.0)).to_bits(), Ordering::Relaxed);
                     if !quiet && volume <= QUIET * 2.0 {
                         quiet = true;
@@ -544,15 +454,15 @@ impl Soloist {
                 drop(inner);
                 self.set_link(link);
                 inner = self.inner();
-                let listening = inner.filled_at.is_some_and(|at| at.elapsed() < LISTENING);
+                let listening = inner.sound.listening();
                 let playing = inner.status == "playing" || inner.status == "buffering";
                 let may_ask = asked_at.is_none_or(|at| at.elapsed() >= ASK_EVERY);
                 // Another radio than the listener's own plays what the device plays, but does not take
                 // the account's playback over from wherever else it is: only their own radio does.
-                let own = inner.own_at.is_some_and(|at| at.elapsed() < LISTENING);
+                let own = inner.sound.own();
                 if flow_at.elapsed() >= FLOW_EVERY {
                     flow_at = Instant::now();
-                    let flow = std::mem::take(&mut inner.flow);
+                    let flow = inner.sound.take_flow();
                     if flow.asked > 0 {
                         calm += 1;
                         if flow.dry > 0 || flow.thrown > 0 || calm >= FLOW_CALM {
@@ -736,45 +646,6 @@ fn unix_ms() -> f64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |time| time.as_secs_f64() * 1000.0)
 }
 
-fn to_i16(sample: f32) -> i16 {
-    (sample * 32767.0).clamp(-32768.0, 32767.0) as i16
-}
-
-/// Turns the audio sessions of process `pid` down to `QUIET` on every output and unmutes them (a muted
-/// session gives the capture nothing). Gives the session volume now in force; None while it has no session.
-fn quieten(pid: u32) -> Option<f32> {
-    unsafe {
-        let enumerator: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
-        let devices = enumerator.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE).ok()?;
-        let mut found = None;
-        for at in 0..devices.GetCount().ok()? {
-            let Ok(sessions) = devices.Item(at).and_then(|device| device.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None)).and_then(|manager| manager.GetSessionEnumerator()) else {
-                continue;
-            };
-            for at in 0..sessions.GetCount().unwrap_or(0) {
-                let Ok(session) = sessions.GetSession(at) else {
-                    continue;
-                };
-                if session.cast::<IAudioSessionControl2>().and_then(|session| session.GetProcessId()).ok() != Some(pid) {
-                    continue;
-                }
-                let Ok(volume) = session.cast::<ISimpleAudioVolume>() else {
-                    continue;
-                };
-                if (volume.GetMasterVolume().unwrap_or(1.0) - QUIET).abs() > QUIET / 100.0 {
-                    let _ = volume.SetMasterVolume(QUIET, &GUID::zeroed());
-                }
-                if volume.GetMute().is_ok_and(|mute| mute.as_bool()) {
-                    let _ = volume.SetMute(false, &GUID::zeroed());
-                }
-                let now = volume.GetMasterVolume().unwrap_or(1.0);
-                found = Some(found.map_or(now, |other: f32| other.max(now)));
-            }
-        }
-        found
-    }
-}
-
 /// A Soloist left over on this data folder (the game crashed) would keep the next one from starting.
 fn end_stale(data: &Path) {
     let Some(pid) = std::fs::read_to_string(data.join("soloist.pid")).ok().and_then(|pid| pid.trim().parse::<u32>().ok()) else {
@@ -837,63 +708,18 @@ mod tests {
     }
 
     #[test]
-    fn the_game_gets_audio_only_once_enough_is_held_and_silence_when_it_runs_dry() {
+    fn the_game_asking_is_noted_as_listening_and_only_its_own_radio_as_the_listeners() {
         let soloist = Soloist::new(Settings { folder: PathBuf::new(), device: String::new(), start: String::new(), volume: 80, log_file: PathBuf::new() }, |_| {});
         let mut out = [7i16; 8];
-        soloist.inner().queue.extend([1i16; 100]);
-        soloist.fill(&mut out, true);
-        assert_eq!(out, [0; 8]);
-        soloist.inner().queue.extend(std::iter::repeat_n(2i16, READY * CHANNELS));
-        soloist.fill(&mut out, true);
-        assert_eq!(out, [1; 8]);
-        // Too little held: silence, and what is held stays for when the flow starts over.
-        soloist.inner().queue.truncate(4);
-        soloist.fill(&mut out, true);
-        let after = {
-            let inner = soloist.inner();
-            (inner.queue.len(), inner.flow.dry)
-        };
-        assert_eq!((out, after), ([0; 8], (4, 1)));
-        soloist.inner().queue.extend([3i16; 100]);
-        soloist.fill(&mut out, true);
-        assert_eq!(out, [0; 8]);
-    }
-
-    #[test]
-    fn a_radio_just_switched_on_gets_silence_first_and_the_sound_joined_to_what_follows() {
-        let soloist = Soloist::new(Settings { folder: PathBuf::new(), device: String::new(), start: String::new(), volume: 80, log_file: PathBuf::new() }, |_| {});
-        // The reserve and four samples more are held; the game asks for far more than that at once.
-        soloist.inner().queue.extend([5i16; 4]);
-        soloist.inner().queue.extend(std::iter::repeat_n(6i16, READY * CHANNELS));
-        let mut out = vec![7i16; READY * CHANNELS * 3];
-        soloist.fill(&mut out, false);
-        let (silent, sound) = out.split_at(out.len() - 4);
-        assert!(silent.iter().all(|sample| *sample == 0));
-        assert_eq!(sound, [5; 4]);
-        // The reserve is still there and the flow goes on: the next, usual, question is answered in full.
-        let after = {
-            let inner = soloist.inner();
-            (inner.queue.len(), inner.flowing, inner.flow.dry)
-        };
-        assert_eq!(after, (READY * CHANNELS, true, 0));
-        let mut out = [7i16; 8];
-        soloist.fill(&mut out, false);
-        assert_eq!(out, [6; 8]);
-    }
-
-    #[test]
-    fn only_the_listeners_own_radio_is_noted_as_theirs_and_the_flow_is_told() {
-        let soloist = Soloist::new(Settings { folder: PathBuf::new(), device: String::new(), start: String::new(), volume: 80, log_file: PathBuf::new() }, |_| {});
-        let mut out = [0i16; 8];
+        assert!(!soloist.now().heard);
         soloist.fill(&mut out, false);
         let asked = |soloist: &Soloist| {
             let inner = soloist.inner();
-            (inner.filled_at.is_some(), inner.own_at.is_some())
+            (inner.sound.listening(), inner.sound.own())
         };
-        assert_eq!(asked(&soloist), (true, false));
+        assert_eq!((out, asked(&soloist), soloist.now().heard), ([0; 8], (true, false), true));
         soloist.fill(&mut out, true);
         assert_eq!(asked(&soloist), (true, true));
-        let flow = Flow { asked: 1800, held: (9600, 19200), dry: 2, thrown: 48_000 };
-        assert_eq!(flow.told(), "Spotify: sound: asked for 1800 times, 100 to 200 ms held, ran dry 2 times, 500 ms thrown away");
+        assert_eq!((soloist.now().app, soloist.now().volume), (App::NotUsed, 80));
     }
 }
