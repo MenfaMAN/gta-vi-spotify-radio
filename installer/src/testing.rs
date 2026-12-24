@@ -2,7 +2,7 @@
 
 use crate::{
     install::Stamp,
-    names::{GAME_EXE, INSTALL_TXT, PLUGIN},
+    names::{INSTALL_TXT, PLUGIN},
     payload::Payload,
 };
 use std::{
@@ -29,11 +29,23 @@ impl Folder {
         Folder { root }
     }
 
-    /// A folder that looks like a game folder: it has a vodka.exe.
+    /// A folder that looks like a game folder: it has an engine.
     pub fn game(name: &str) -> Folder {
         let folder = Folder::new(name);
-        folder.put(GAME_EXE, b"not a real game");
+        folder.put("vodka.exe", b"not a real game");
         folder.put("data/7952987A/saves/v26/save.bin", b"a save that must never change");
+        folder
+    }
+
+    /// A folder with one runner in it, laid out as its download is.
+    pub fn layout(name: &str, layout: &Layout) -> Folder {
+        let folder = Folder::new(name);
+        for (file, text) in layout.files {
+            folder.put(file, text.as_bytes());
+        }
+        for near in layout.near {
+            folder.put(&format!("{near}/something.txt"), b"theirs");
+        }
         folder
     }
 
@@ -125,3 +137,60 @@ pub fn with_payload<R>(version: &str, with: impl FnOnce(&Payload) -> R) -> R {
 pub fn stamp(second: u16) -> Stamp {
     Stamp::of(2026, 12, 23, 14, 15, second)
 }
+
+/// How a runner's folders look on the disk, with made-up files.
+pub struct Layout {
+    /// What it is called in the window.
+    pub name: &'static str,
+    /// The folder the download makes.
+    pub root: &'static str,
+    /// The folder with the engine.
+    pub engine: &'static str,
+    pub files: &'static [(&'static str, &'static str)],
+    /// Other folders somebody may show.
+    pub near: &'static [&'static str],
+}
+
+pub const LAYOUTS: [Layout; 7] = [
+    Layout {
+        name: "VODKA",
+        root: "VODKA",
+        engine: "VODKA/app",
+        files: &[("VODKA/app/vodka.exe", "engine"), ("VODKA/app/vodka-launcher.exe", "launcher")],
+        near: &["VODKA/app/data"],
+    },
+    Layout {
+        name: "LarpCity",
+        root: "Larp",
+        engine: "Larp/bin",
+        files: &[("Larp/bin/larp.exe", "engine"), ("Larp/bin/launch.ps1", "script"), ("Larp/series-x.cmd", "script"), ("Larp/BUILD.txt", "LarpCity v1.3.1 - Windows NVIDIA (FULL)\r\n")],
+        near: &["Larp/data", "Larp/bin/shader-replace"],
+    },
+    Layout {
+        name: "larp-more-better",
+        root: "LarpMoreBetter-0.8.1",
+        engine: "LarpMoreBetter-0.8.1/bin",
+        files: &[
+            ("LarpMoreBetter-0.8.1/larp-launcher.exe", "launcher"),
+            ("LarpMoreBetter-0.8.1/bin/larp.exe", "engine"),
+            ("LarpMoreBetter-0.8.1/bin/larp-znver5.exe", "engine"),
+            ("LarpMoreBetter-0.8.1/bin/BUILD.txt", "LarpMoreBetter 0.8.1 for Windows x64\r\nversion=0.8.1\r\n"),
+        ],
+        near: &["LarpMoreBetter-0.8.1/logs"],
+    },
+    Layout { name: "A larp build", root: "some-larp", engine: "some-larp/bin", files: &[("some-larp/bin/larp.exe", "engine"), ("some-larp/start.cmd", "script")], near: &["some-larp/data"] },
+    Layout { name: "Clancy", root: "clancy", engine: "clancy/bin", files: &[("clancy/Clancy Launcher.exe", "launcher"), ("clancy/bin/clancy.exe", "engine")], near: &["clancy/data"] },
+    Layout { name: "Tequila", root: "tequila", engine: "tequila", files: &[("tequila/tequila-launcher.exe", "launcher"), ("tequila/tequila.exe", "engine")], near: &["tequila/logs"] },
+    Layout {
+        name: "victory-bogdy",
+        root: "VIctoryBogdy",
+        engine: "VIctoryBogdy/launcher/versions/v2.5.0",
+        files: &[
+            ("VIctoryBogdy/launcher/config.json", "{\"selected\": \"v2.5.0\"}"),
+            ("VIctoryBogdy/launcher/versions/v2.5.0/victory-amd.exe", "engine"),
+            ("VIctoryBogdy/launcher/versions/v2.5.0/ViceHook.dll", "their hook"),
+            ("VIctoryBogdy/launcher/versions/v2.5.0/mods/ViceHook.dll", "their hook"),
+        ],
+        near: &["VIctoryBogdy/launcher", "VIctoryBogdy/launcher/versions", "VIctoryBogdy/launcher/versions/v2.5.0/scripts"],
+    },
+];

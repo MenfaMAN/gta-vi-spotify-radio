@@ -41,6 +41,10 @@ pub mod remote;
 pub mod grid;
 pub mod stay;
 pub mod app;
+// A song of the game's own stations into the listener's Liked Songs; what was queued from elsewhere, told.
+pub mod catch;
+pub mod queued;
+pub mod same_song;
 
 mod car;
 mod chord;

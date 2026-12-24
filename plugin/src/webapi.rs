@@ -17,8 +17,10 @@ pub const REDIRECT: &str = "http://127.0.0.1:5588/login";
 const LISTEN: &str = "127.0.0.1:5588";
 /// Reading playlists, the saved library and how far episodes were heard; to start one song of a
 /// playlist with the rest of it to follow, seeing the devices and starting playback on ours; and, for
-/// Home, what was played lately.
-pub const SCOPES: &str = "playlist-read-private playlist-read-collaborative user-library-read user-read-playback-position user-read-playback-state user-modify-playback-state user-read-recently-played";
+/// Home, what was played lately. To save a song the game's radio plays, writing to the library.
+pub const SCOPES: &str = "playlist-read-private playlist-read-collaborative user-library-read user-read-playback-position user-read-playback-state user-modify-playback-state user-read-recently-played user-library-modify";
+/// Came with a later version and is for one thing only: a login without it is no older one.
+const MAY_SAVE: &str = "user-library-modify";
 const MAY_PLAY: &str = "user-modify-playback-state";
 const MAY_RECENT: &str = "user-read-recently-played";
 /// The public page of anything on Spotify says its name and picture here, without a login.
@@ -101,9 +103,15 @@ impl Api {
         self.agreed(MAY_RECENT)
     }
 
-    /// The login is an older one: something asked for now was not agreed to then.
+    /// The listener agreed to our saving songs to their Liked Songs.
+    pub fn may_save(&self) -> bool {
+        self.agreed(MAY_SAVE)
+    }
+
+    /// The login is an older one: something asked for now was not agreed to then. That songs cannot be saved
+    /// with it is not among it: who never does that is not to be asked for anything (`may_save`).
     pub fn narrow(&self) -> bool {
-        SCOPES.split_whitespace().any(|scope| !self.agreed(scope))
+        lacks(&self.login().scope)
     }
 
     /// The id of the listener's app the login was made with.
@@ -380,7 +388,7 @@ main{max-width:30em;padding:2em}h1{font-size:1.7em;margin:0 0 .6em}p{color:#b3b3
 button{font:inherit;font-weight:700;background:#1ed760;color:#000;border:0;border-radius:2em;padding:.9em 2.2em;margin:1em 0;cursor:pointer}
 button:disabled{background:#535353;color:#b3b3b3;cursor:default}small{color:#7a7a7a}</style></head><body><main>
 <h1>Connect Spotify to the car radio</h1>
-<p id="what">Spotify asks you next whether the radio may read your playlists, podcasts, albums and what you played lately, and start playback on your devices. Nothing leaves your PC but those requests to Spotify.</p>
+<p id="what">Spotify asks you next whether the radio may read your playlists, podcasts, albums and what you played lately, start playback on your devices, and save a song you hear in the game to your Liked Songs when you press the button for it. Nothing leaves your PC but those requests to Spotify.</p>
 <button id="go">Continue to Spotify</button>
 <p id="note"></p>
 <small id="hint">If Spotify's page ever says "Something went wrong": reload it (F5) and press Agree again.</small>
@@ -552,6 +560,7 @@ impl Api {
         let place = path.split('?').next().unwrap_or(path);
         let mut response = sent.map_err(|error| format!("{place}: {error}"))?;
         let status = response.status().as_u16();
+        let wait = response.headers().get("retry-after").and_then(|wait| wait.to_str().ok()).and_then(|wait| wait.trim().parse::<u64>().ok());
         let text = response.body_mut().read_to_string().unwrap_or_default();
         let said: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
         if (200..300).contains(&status) {
@@ -559,8 +568,24 @@ impl Api {
         }
         let error = &said["error"];
         let reason = error["reason"].as_str().map(|reason| format!("{reason}: ")).unwrap_or_default();
-        Err(format!("{status} {reason}{}", error["message"].as_str().unwrap_or("no reason given")))
+        let again = wait.map(|seconds| format!("{AGAIN_AFTER}{seconds} s)")).unwrap_or_default();
+        Err(format!("{status} {reason}{}{again}", error["message"].as_str().unwrap_or("no reason given")))
     }
+}
+
+/// In a refusal of `Api::player`, before the seconds Spotify wants to be left alone for.
+const AGAIN_AFTER: &str = " (again after ";
+
+/// How long Spotify wants to be left alone, when a refusal says that it was asked too often: what it said
+/// itself, or a minute.
+pub fn left_alone_for(error: &str) -> Option<Duration> {
+    let said = || error.split_once(AGAIN_AFTER)?.1.split(' ').next()?.parse().ok();
+    error.starts_with("429").then(|| Duration::from_secs(said().unwrap_or(60).clamp(1, 24 * 3600)))
+}
+
+/// Whether a login with these words lacks one that the library, the player or Home needs.
+fn lacks(agreed: &str) -> bool {
+    SCOPES.split_whitespace().filter(|scope| *scope != MAY_SAVE).any(|scope| !agreed.split_whitespace().any(|one| one == scope))
 }
 
 #[cfg(test)]
@@ -585,6 +610,20 @@ mod tests {
         assert!(page.contains("var address = \"https://accounts.spotify.com/en/authorize?a=1&b=%22%3C/script%3E%3Cx%3E\";"));
         assert_eq!(page.matches("</script>").count(), 1);
         assert!(page.contains("window.heard = ") && TELLS_THE_FIRST_PAGE.contains("window.opener.heard("));
+    }
+
+    #[test]
+    fn a_login_from_before_songs_could_be_saved_is_no_older_one() {
+        // As every login made with 0.6.0 has it.
+        let before = "playlist-read-private playlist-read-collaborative user-library-read user-read-playback-position user-read-playback-state user-modify-playback-state user-read-recently-played";
+        assert!(!lacks(before) && !lacks(SCOPES) && lacks("") && lacks(&before.replace(MAY_RECENT, "")));
+        assert_eq!(SCOPES.split_whitespace().filter(|scope| !before.contains(scope)).collect::<Vec<_>>(), [MAY_SAVE]);
+    }
+
+    #[test]
+    fn asked_too_often_it_is_said_for_how_long_to_wait() {
+        assert_eq!(left_alone_for("429 API rate limit exceeded (again after 7 s)"), Some(Duration::from_secs(7)));
+        assert_eq!((left_alone_for("429 no reason given"), left_alone_for("403 UNKNOWN: x (again after 7 s)"), left_alone_for("/me: timed out")), (Some(Duration::from_secs(60)), None, None));
     }
 
     #[test]

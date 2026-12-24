@@ -1,4 +1,4 @@
-# AuxVI
+# AuxVI: Spotify in GTA VI's radio menu (GTA 6 PC mod)
 
 [![Latest release](https://img.shields.io/github/v/release/MenfaMAN/auxvi?label=release&color=ff6eb4)](https://github.com/MenfaMAN/auxvi/releases/latest)
 [![Licence: AGPL-3.0-only](https://img.shields.io/badge/licence-AGPL--3.0--only-555)](LICENSE)
@@ -19,6 +19,9 @@ and your playlists, albums, podcasts and search open right under the radio bar.
 - **It follows you out of the car.** On foot the same menu works through the game's own headphones. There is a
   Spotify app for the in-game phone too: press play there and your character puts their headphones on. The phone
   app is off as it comes; `phone = yes` in `plugins/spotify_radio.ini` switches it on.
+- **Catch that song.** A good song on the game's own radio? Press `X` in the radio menu and it is in your Spotify
+  Liked Songs. New in 0.7.0.
+- **Queue from your phone.** Add a song in the Spotify app on your phone and it plays next in the car.
 - **Podcasts too.** Your shows, their episodes and how far you got.
 - **Lyrics on the game's own subtitle line**, in time with the song, in italics and light yellow so they never pass
   for dialogue. Off until you switch them on.
@@ -26,6 +29,10 @@ and your playlists, albums, podcasts and search open right under the radio bar.
   DLSS frame generation stays on.
 
 ![Walking the Spotify library with the pad in GTA VI](docs/media/demo.gif)
+
+![Saving a song of GTA VI's own radio to Spotify's Liked Songs](docs/media/catch.gif)
+
+Works with LarpCity, larp-more-better, Clancy, Tequila, victory-bogdy and VODKA: [what was seen on each](#what-you-need).
 
 *AuxVI was called "Spotify for GTA VI" up to 0.4.0. Same mod, same files: install over the old one and your
 settings and login stay.*
@@ -50,8 +57,9 @@ settings and login stay.*
 
 **With the set-up program.** Take `AuxVI-Setup.exe` from
 [Releases](https://github.com/MenfaMAN/auxvi/releases/latest) and run it with the game closed. It finds the
-folder that has `vodka.exe` (or you show it), says what is there and what is missing, fetches the VISE
-loader if you have none, and installs, updates or removes the mod. One small window, no admin rights.
+program you start the game with (VODKA, LarpCity, larp-more-better, Clancy, Tequila, victory-bogdy), or you
+show it the folder. It says what is there and what is missing, fetches the VISE loader if you have none, and
+installs, updates or removes the mod. One small window, no admin rights.
 Windows will warn that it does not know the publisher: the program is not signed (a certificate costs
 money this project does not have). Its source is in [`installer/`](installer); if you would rather
 not run it, use the zip.
@@ -60,7 +68,7 @@ not run it, use the zip.
 
 **With the zip.** With the game closed:
 
-1. **Have the VISE loader** in the folder that has `vodka.exe`:
+1. **Have the VISE loader** in the folder of the runner's engine program ([which folder](#what-you-need)):
    [runner bundle 0.9.5](https://github.com/letilav0/VISE/releases/tag/v0.9.5) (see
    [What you need](#what-you-need)).
 2. **Unpack the zip.** Take `auxvi-<version>.zip` from
@@ -85,7 +93,7 @@ nothing has to be built and no Rust or Python is needed:
 
 ```
 Install the "AuxVI" mod from https://github.com/MenfaMAN/auxvi on this PC: read AGENTS.md there
-and follow "Install from the release" for my game folder "<the folder that has vodka.exe>", with the game
+and follow "Install from the release" for my game folder "<the folder of my runner's engine program>", with the game
 closed. Show me the disclaimer first, then tell me what to do in the game to connect my Spotify account.
 ```
 
@@ -123,6 +131,16 @@ Or do it yourself: [Install](#install) above is a zip to unpack, and
 - **Shuffle, repeat, the queue and your devices.** Three chips above the cover flip shuffle and repeat
   and open the devices of your account, to move the music to another one and back to the car. What
   comes next is shown under what is playing, and a held `A` on a song adds it to the queue.
+- **Catch that song.** A good song on one of the game's own stations? Keep D-pad Left held and press `X`
+  (`/` on the keyboard, at any time): it goes into your Liked Songs on Spotify, and the subtitle line says
+  which one was saved. Tried at the wheel; it is also made for other seats and for headphones, not tried there yet.
+  The game names the song
+  and its artist, and only a sure match is saved: the same title by the same artist, the plain studio version
+  before any other. Without one nothing is saved and it says so, as it does during adverts and talk, and
+  for a song you already have. It needs your library connected (below); a login made before this version
+  is asked for once more, only when you want this.
+- **Your phone's queue plays in the car.** Add a song to the queue in the Spotify app on your phone, and it
+  plays next in the game: [how](#add-songs-from-your-phone).
 - **A Spotify app on the game's phone (off as it comes).** A tile on the phone's home screen opens
   the app inside the phone's own screen, in the car and on foot: the game itself draws the page on
   the glass, lit and slanted as the phone is held and behind the thumb. It is laid out as a music
@@ -237,6 +255,7 @@ on D-pad Left opens its radio menu there too.
 | right stick down | Down arrow | Go into the panel |
 | `X` | `P` | Pause and play |
 | `Y` | `PageDown` | Next track |
+| `X`, on one of the game's own stations | `/` (menu open or not) | Save the song that plays to your Liked Songs |
 | *In the panel, Left still held* | | |
 | right stick | arrows | Move (keep it pushed to keep moving) |
 | `A` | `Enter` | Open or play what is highlighted |
@@ -259,6 +278,23 @@ With the menu closed the keyboard still works while the station is on: `P` pause
 seconds, and `End` tunes the car you sit in to the station without the menu. Every key can be changed in
 `plugins\spotify_radio.ini`.
 
+## Add songs from your phone
+
+The station plays what your Spotify account plays, so the Spotify app on your phone is a remote control for it:
+
+1. In the game, tune in to the Spotify station.
+2. On the phone, logged in to the same account, open Spotify and tap the devices icon. Choose **GTA VI car
+   radio**, if it is not the one playing already.
+3. Find a song and choose **Add to queue**, as usual. It plays after the current one, before the rest of the
+   playlist.
+
+With the library connected, or with Spotify's own player set up, a line in the game says what was added, and
+that it is next when it is. With your library connected the queue also shows under what is playing.
+
+With nothing set up, where the station plays the Spotify app on your PC, choose your PC on the phone instead of
+**GTA VI car radio**. The rest is the same; the line in the game then needs the library connected, and can
+take up to a quarter of a minute.
+
 ## What you need
 
 - **GTA VI, Xbox Series build 1.0.2.1, running on PC.** The game is not part of this project and is
@@ -270,23 +306,23 @@ seconds, and `End` tunes the car you sit in to the station without the menu. Eve
 
   | Runner | Seen in the game |
   |---|---|
-  | **VODKA** | Everything on this page; AuxVI is made on it. Its developer ended VODKA on 24 December 2026. AuxVI needs nothing from its servers and still supports a copy you already have. |
+  | **VODKA** | Everything on this page (catching a song: at the wheel); AuxVI is made on it. Its developer ended VODKA on 24 December 2026. AuxVI needs nothing from its servers and still supports a copy you already have. |
   | **LarpCity** 1.3.1 | The station on the radio, the Spotify app's sound in the car, the panel under the radio menu, next track. Not tried there: the controller, your own library (the connected way), lyrics, frame generation. |
   | **Vice Mods VI** (vicemods6.com's app, which starts VODKA with its own VISE Menu) | The same four, with DLSS frame generation still running, and the app's volume given back when the game is closed. Not tried there: the controller, your own library, lyrics. |
   | **victory-bogdy** 2.5.0 | The same four, with DLSS frame generation still running (seen with the build before 0.3.0). Its engine loads its own ViceHook first, so the plugin's lines are in `mods\ViceHook.log`. Not tried there: the controller, your own library, lyrics. |
-  | **larp-more-better** 0.8.1 | From 0.3.1: the same four, with the runner's spin fix on. Not tried there: the controller, lyrics, frame generation switched on (the runner starts with it off). |
+  | **larp-more-better** 0.8.1 | 0.7.0 with VISE 0.9.10, put in by the set-up program: your own library in the panel, its sound in the car, next track, a song added to the queue from outside the game, and catching a song from the game's radio. The station's name line under its tile stays empty there. Not tried: the controller, lyrics, frame generation switched on (the runner starts with it off). |
   | **Tequila** 0.5.2 | From 0.3.1: the same four, with its spin fix on and its engine started directly. Not tried there: a start through its launcher, the controller, lyrics, frame generation switched on. |
   | **Clancy** 1.11.0 | The same four (seen with the build 0.3.1 is made from). Not tried there: its launcher, the controller, lyrics, frame generation switched on. |
 
   It talks to the game through VISE, and VISE also runs on CNF-Larp, DILIH, Jaxe, Sousa, LARPSLOP,
   ReVIctory, Vesper and VIctory, so it may well work there, but nobody has tried it: if you do, an
-  [issue](https://github.com/MenfaMAN/auxvi/issues) saying how it went is welcome. On a runner other than
-  VODKA use the zip, not the set-up program (it only knows VODKA's folder): the loader and the
-  `plugins` folder go beside the runner's engine program: on LarpCity `Larp\bin` (beside
-  `larp.exe`), on larp-more-better and Clancy the `bin` folder (beside `larp.exe`, `clancy.exe`),
-  on Tequila the folder that has `tequila.exe`. Windows only (the sound is taken with a Windows API), so not VISE's Linux build.
+  [issue](https://github.com/MenfaMAN/auxvi/issues) saying how it went is welcome. The loader and the
+  `plugins` folder go beside the runner's **engine program**, not its launcher: on VODKA the `app` folder
+  (`vodka.exe`), on LarpCity `Larp\bin` (`larp.exe`), on larp-more-better and Clancy the `bin` folder
+  (`larp.exe`, `clancy.exe`), on Tequila its own folder (`tequila.exe`), on victory-bogdy the folder of the
+  version its launcher starts (`victory-amd.exe`). The set-up program finds it by itself. Windows only (the sound is taken with a Windows API), so not VISE's Linux build.
 - **[VISE](https://github.com/letilav0/VISE)**, the loader the plugin runs under (MIT): runner bundle
-  0.9.5, whose core reports itself as 0.7.1.
+  0.9.5, whose core reports itself as 0.7.1. 0.9.10 was tried too, on larp-more-better.
 - **The Spotify app for Windows**, for the way with nothing to set up (tried with the app from the
   Microsoft Store).
 - For your library inside the game: **Spotify Premium**, Spotify's headless player **Soloist** and an
@@ -326,7 +362,8 @@ through it, one press at a time:
   that error anyway, reload the page with F5 and press Agree again.) The form-filling works in Chrome, Edge, Brave and Opera (a small PowerShell script,
   `connect-app.ps1` beside the player, reads only pages of developer.spotify.com and never opens
   the client secret); it runs only if you choose it. It asks to read your playlists, saved shows and albums and
-  what you played recently (for Home), and to see and start playback on your devices. No client secret is used, and the login is stored in one
+  what you played recently (for Home), to see and start playback on your devices, and to change your library:
+  that one is only used to save a song when you press the button for it. No client secret is used, and the login is stored in one
   file on your PC.
 
 The same by hand, if you prefer: `soloist\bin\soloist.exe setup-api-key --data-dir soloist\data`

@@ -20,6 +20,8 @@ pub struct Config {
     /// With the radio menu open: back, and on the grid the next kind.
     pub panel: u32,
     pub tune_in: u32,
+    /// Saves the song a station of the game's plays to the Liked Songs; 0: no key does.
+    pub save_song: u32,
     /// Milliseconds after the last letter of a search until Spotify is asked.
     pub search_pause: u64,
     pub seek_seconds: f64,
@@ -140,6 +142,7 @@ impl Default for Config {
             volume_up: 0xDD,
             panel: keys::HOME,
             tune_in: 0x23,
+            save_song: 0xBF,
             search_pause: 600,
             seek_seconds: 10.0,
             volume: 0.0,
@@ -222,6 +225,9 @@ impl Config {
             format!("panel = {}", key(self.panel)),
             "# Tunes the radio of the car you sit in to the station, without the radio menu.".to_string(),
             format!("tune_in = {}", key(self.tune_in)),
+            "# Saves the song one of the game's own stations is playing to your Liked Songs on Spotify. On a pad it is X".to_string(),
+            "# with the radio menu held open. Empty: no key.".to_string(),
+            format!("save_song = {}", if self.save_song == 0 { String::new() } else { key(self.save_song) }),
             "# Search: milliseconds after the last letter until Spotify is asked, 100 to 5000.".to_string(),
             format!("search_pause = {}", self.search_pause),
             String::new(),
@@ -328,6 +334,8 @@ fn parse(text: &str) -> (Config, Vec<String>) {
             "volume_up" => key(&mut config.volume_up, &mut unknown),
             "panel" => key(&mut config.panel, &mut unknown),
             "tune_in" => key(&mut config.tune_in, &mut unknown),
+            "save_song" if matches!(lower.as_str(), "" | "none" | "no" | "off") => config.save_song = 0,
+            "save_song" => key(&mut config.save_song, &mut unknown),
             // A key of 0.4.0 that is no more: not worth a word in the log.
             "keep" => {}
             "search_pause" => config.search_pause = value.parse().ok().map_or(config.search_pause, |pause: u64| pause.clamp(100, 5000)),
@@ -429,5 +437,10 @@ mod tests {
         assert_eq!(named, ["phone_car = 0.7 0.5 0.2", "phone_pane = 1 2 3"]);
         assert_eq!((places.phone_car, places.phone_foot, places.phone), (Place::CAR, Place { x: 0.4, y: 0.5, w: 0.2, h: 0.6, turn: 8.0 }, false));
         assert_eq!((config.next, config.volume, config.back), (keys::PAGE_DOWN, 10.0, 0x4A));
+        // The key that saves a song can be none at all.
+        for (text, key) in [("save_song =", 0), ("save_song = none", 0), ("save_song = F7", 0x76), ("", 0xBF)] {
+            let (config, unknown) = parse(text);
+            assert_eq!((config.save_song, unknown.len(), parse(&config.write()).0.save_song), (key, 0, key));
+        }
     }
 }

@@ -27,6 +27,7 @@ use windows::Win32::System::Threading::{OpenProcess, PROCESS_NAME_WIN32, PROCESS
 use windows::core::PWSTR;
 
 use crate::audio::{CHANNELS, RATE};
+use crate::queued::{self, Added, Upcoming};
 use crate::tap::{self, Held, QUIET};
 
 const PROGRAM: &str = "soloist.exe";
@@ -43,6 +44,9 @@ const ASK_EVERY: Duration = Duration::from_secs(3);
 const PORT_WAIT: Duration = Duration::from_secs(15);
 const RETRY: Duration = Duration::from_secs(10);
 const VOLUME_STEP: i64 = 8;
+/// With songs queued and nothing playing, the player is asked to carry on this often before the start of the
+/// settings is played instead.
+const CARRY_ON_TRIES: u32 = 3;
 /// What the player says and ends with when it was never given a key.
 const NO_KEY: &str = "API key setup is incomplete";
 /// How long a running player is given to end before its key is written.
@@ -143,6 +147,9 @@ struct Inner {
     /// The listener paused it themselves: it stays paused when they come back.
     held_by_listener: bool,
     wanted_volume: u32,
+    /// The songs somebody put into the queue, and the last of them, to be told.
+    queue: queued::Own,
+    added: Option<Added>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -268,6 +275,22 @@ impl Soloist {
         (!inner.status.is_empty()).then(|| crate::modes::Modes { shuffle: inner.shuffle, repeat: crate::modes::Repeat::from_api(&inner.repeat).unwrap_or_default(), can_shuffle: inner.can_shuffle, can_repeat: inner.can_repeat })
     }
 
+    /// The player says itself what comes next and who put it there.
+    pub fn tells_the_queue(&self) -> bool {
+        self.inner().queue.heard()
+    }
+
+    /// What was queued elsewhere since this was last asked: the latest of it, while it is still waiting.
+    pub fn take_added(&self) -> Option<Added> {
+        self.inner().added.take()
+    }
+
+    /// The listener queues `uri` in the game (`refused`: Spotify did not take it): that is no news from elsewhere.
+    pub fn queued_here(&self, uri: &str, refused: bool) {
+        let mut inner = self.inner();
+        if refused { inner.queue.ours.forget(uri) } else { inner.queue.ours.expect(uri) }
+    }
+
     /// Asks the player for shuffle on or off. What `modes` gives changes only once the player says so.
     pub fn set_shuffle(&self, on: bool) {
         self.inner().commands.push(json!({ "type": "command", "command": "set_shuffle", "enabled": on }));
@@ -318,6 +341,7 @@ impl Soloist {
                 inner.sound.clear();
                 (inner.logged_in, inner.asked_in, inner.active) = (false, false, false);
                 inner.status.clear();
+                inner.queue.active(false, Instant::now());
             }
             let until = Instant::now() + wait;
             while Instant::now() < until && !stop.load(Ordering::SeqCst) && !self.woken.swap(false, Ordering::SeqCst) {
@@ -457,6 +481,7 @@ impl Soloist {
         let mut unheard_at: Option<Instant> = None;
         let mut paused_by_us = true;
         let mut started_own = false;
+        let mut carried_on = 0;
         let mut flow_at = Instant::now();
         let mut calm = 0;
         while !stop.load(Ordering::SeqCst) {
@@ -526,8 +551,13 @@ impl Soloist {
                         }
                     } else if inner.active && !playing && paused_by_us && !inner.held_by_listener && may_ask {
                         asked_at = Some(Instant::now());
-                        // Nothing to carry on with: the start of the settings, once.
-                        if (inner.status == "idle" || inner.item.uri.is_empty()) && !started_own && !self.settings.start.is_empty() {
+                        // Nothing to carry on with: the start of the settings, once. Songs waiting in the
+                        // queue are something: they are given their chance before it.
+                        let idle = inner.status == "idle" || inner.item.uri.is_empty();
+                        if idle && inner.queue.waiting() && carried_on < CARRY_ON_TRIES {
+                            carried_on += 1;
+                            send.push(command("play"));
+                        } else if idle && !started_own && !self.settings.start.is_empty() {
                             started_own = true;
                             send.push(json!({ "type": "command", "command": "play", "uri": self.settings.start }));
                         } else {
@@ -581,6 +611,7 @@ impl Soloist {
         let kind = event["type"].as_str().unwrap_or_default();
         if let Some(active) = event["is_active"].as_bool() {
             inner.active = active;
+            inner.queue.active(active, Instant::now());
         }
         match kind {
             "auth_state" => {
@@ -588,11 +619,26 @@ impl Soloist {
                 inner.asked_in = true;
                 if inner.logged_in && inner.status.is_empty() {
                     inner.commands.push(command("get_state"));
+                    inner.commands.push(command("get_queue"));
+                }
+            }
+            "queue_changed" => {
+                let uids = |entries: &Value| entries.as_array().map(|entries| entries.iter().map(uid).collect::<Vec<_>>()).unwrap_or_default();
+                let upcoming: Vec<Upcoming> = event["upcoming"].as_array().map(|entries| entries.iter().map(upcoming).collect()).unwrap_or_default();
+                inner.added = inner.added.take().and_then(|added| added.still(&upcoming));
+                let added = inner.queue.changed(&upcoming, &uids(&event["previous"]), Instant::now());
+                if let Some(added) = added {
+                    (self.log)(&format!("Spotify: queue: the player says somebody queued {} (next: {}, more with it: {})", added.title, added.next, added.more));
+                    inner.added = Some(added);
                 }
             }
             "playback_state" | "playback_changed" | "track_changed" | "position_sync" | "volume_changed" | "options_changed" => {
                 if let Some(status) = event["status"].as_str() {
                     if status != inner.status {
+                        // Set playing again from the phone, or anywhere: the listener's pause is over.
+                        if status == "playing" && inner.status == "paused" {
+                            inner.held_by_listener = false;
+                        }
                         // Frozen where it is when it stops, running from there when it starts.
                         let at = position_now(&inner);
                         inner.position = (at, unix_ms(), inner.position.2);
@@ -667,6 +713,16 @@ fn position_now(inner: &Inner) -> f64 {
 
 fn command(name: &str) -> Value {
     json!({ "type": "command", "command": name })
+}
+
+/// An entry of the player's queue by its own name, or by its song's address where it has none.
+fn uid(entry: &Value) -> String {
+    entry["uid"].as_str().filter(|uid| !uid.is_empty()).or(entry["item"]["uri"].as_str()).unwrap_or_default().to_string()
+}
+
+fn upcoming(entry: &Value) -> Upcoming {
+    let song = item(&entry["item"]);
+    Upcoming { uid: uid(entry), queued: entry["source"].as_str() == Some("queue"), uri: song.uri, title: song.title, by: song.by }
 }
 
 fn item(entity: &Value) -> Item {
@@ -772,6 +828,38 @@ mod tests {
         // An episode: neither can be set.
         soloist.heard_from(r#"{"type": "playback_state", "status": "paused", "options": {"shuffle": false, "repeat": "off"}, "available_actions": {"play": {}}}"#);
         assert_eq!(soloist.modes(), Some(Modes { shuffle: false, repeat: Repeat::Off, can_shuffle: false, can_repeat: false }));
+    }
+
+    #[test]
+    fn what_is_queued_from_elsewhere_is_told_once_and_a_pause_ends_where_it_is_set_playing() {
+        let settings = Settings { folder: Default::default(), device: String::new(), start: String::new(), volume: 80, log_file: Default::default() };
+        let soloist = Soloist::new(settings, |_| {});
+        let entry = |uid: &str, source: &str| json!({"uid": uid, "source": source, "item": {"uri": format!("spotify:track:{uid}"), "entity_type": "track", "decorations": {"identity": {"name": uid.to_uppercase()}, "creators": [{"entity": {"decorations": {"identity": {"name": "Somebody"}}}}]}}});
+        let queue = |entries: &[Value]| json!({"type": "queue_changed", "previous": [], "upcoming": entries}).to_string();
+        soloist.heard_from(r#"{"type": "auth_state", "logged_in": true, "is_active": true}"#);
+        let asked: Vec<String> = soloist.inner().commands.iter().map(|command| command["command"].as_str().unwrap_or_default().to_string()).collect();
+        assert_eq!(asked, ["get_state", "get_queue"]);
+        // The car has been the one that plays for a while.
+        soloist.inner().queue = queued::Own::default();
+        soloist.inner().queue.active(true, Instant::now() - Duration::from_secs(60));
+        assert!(!soloist.tells_the_queue());
+        soloist.heard_from(&queue(&[entry("a", "context"), entry("b", "autoplay")]));
+        assert!(soloist.tells_the_queue() && soloist.take_added().is_none());
+        soloist.heard_from(&queue(&[entry("x", "queue"), entry("a", "context")]));
+        assert_eq!(soloist.take_added().map(|added| added.told()), Some("Next up, added to your queue: X, Somebody".to_string()));
+        soloist.heard_from(&queue(&[entry("x", "queue"), entry("a", "context")]));
+        // Queued in the game itself: the listener knows.
+        soloist.queued_here("spotify:track:y", false);
+        soloist.heard_from(&queue(&[entry("x", "queue"), entry("y", "queue"), entry("a", "context")]));
+        assert!(soloist.take_added().is_none());
+        // Paused in the game, then set playing from the phone: it carries on when they come back to the station.
+        soloist.heard_from(r#"{"type": "playback_changed", "status": "playing"}"#);
+        assert!(soloist.toggle_pause() && soloist.inner().held_by_listener);
+        soloist.heard_from(r#"{"type": "playback_state", "status": "playing"}"#);
+        assert!(soloist.inner().held_by_listener, "a word from before the pause does not end it");
+        soloist.heard_from(r#"{"type": "playback_changed", "status": "paused"}"#);
+        soloist.heard_from(r#"{"type": "playback_changed", "status": "playing"}"#);
+        assert!(!soloist.inner().held_by_listener);
     }
 
     #[test]

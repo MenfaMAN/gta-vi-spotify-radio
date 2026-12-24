@@ -57,6 +57,9 @@ volume_up = RightBracket
 panel = Home
 # Tunes the radio of the car you sit in to the station, without the radio menu.
 tune_in = End
+# Saves the song one of the game's own stations is playing to your Liked Songs on Spotify. On a pad it is X
+# with the radio menu held open. Empty: no key.
+save_song = Slash
 
 # Decibels on top of the game's radio level, -40 to 10.
 volume = 0

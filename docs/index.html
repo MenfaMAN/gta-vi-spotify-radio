@@ -3,16 +3,23 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AuxVI: your Spotify library inside GTA VI's radio menu (PC mod)</title>
+<title>Spotify in GTA 6 (PC): AuxVI, your library in GTA VI's radio menu</title>
 <meta name="description" content="A free, open-source PC mod for GTA VI (GTA 6): browse your whole Spotify library with covers inside the game's radio menu while you drive, or on foot with the game's headphones.">
 <meta property="og:title" content="AuxVI: your Spotify library inside GTA VI's radio menu">
 <meta property="og:description" content="Browse covers, search, pick a song and keep driving. Free and open source.">
 <meta property="og:type" content="website">
-<meta property="og:image" content="https://raw.githubusercontent.com/MenfaMAN/auxvi/main/docs/media/home.jpg">
+<meta property="og:image" content="https://raw.githubusercontent.com/MenfaMAN/auxvi/main/docs/media/banner.jpg">
+<meta property="og:url" content="https://menfaman.github.io/auxvi/">
+<link rel="canonical" href="https://menfaman.github.io/auxvi/">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#0c0b10">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230c0b10'/%3E%3Ccircle cx='16' cy='16' r='8' fill='none' stroke='%23ff6eb4' stroke-width='3'/%3E%3Ccircle cx='16' cy='16' r='2.5' fill='%23ff6eb4'/%3E%3C/svg%3E">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "AuxVI", "alternateName": "Spotify for GTA VI", "applicationCategory": "GameApplication", "operatingSystem": "Windows", "description": "A free, open-source PC mod that puts your Spotify library in GTA VI's radio menu.", "url": "https://menfaman.github.io/auxvi/", "downloadUrl": "https://github.com/MenfaMAN/auxvi/releases/latest", "image": "https://raw.githubusercontent.com/MenfaMAN/auxvi/main/docs/media/banner.jpg", "license": "https://www.gnu.org/licenses/agpl-3.0.html", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "How do I play Spotify in GTA 6 on PC?", "acceptedAnswer": {"@type": "Answer", "text": "Install the VISE loader and AuxVI, open the Spotify app, start the game, get in a car and pick the Spotify station in the radio menu. What the app plays comes out of the car radio. Nothing else has to be set up for that."}}, {"@type": "Question", "name": "Can I pick my own playlists inside the game?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Connect your account once in the panel's Settings. Then your playlists, albums, podcasts and search are in the radio menu, with covers. That way needs Spotify Premium."}}, {"@type": "Question", "name": "Do I need Spotify Premium?", "acceptedAnswer": {"@type": "Answer", "text": "Only for your library inside the game. Without it the station plays what the Spotify app on your PC plays."}}, {"@type": "Question", "name": "Which versions of GTA VI does it work with?", "acceptedAnswer": {"@type": "Answer", "text": "The Xbox Series build 1.0.2.1 running on PC with the VISE loader. It was tried on LarpCity, larp-more-better, Clancy, Tequila, victory-bogdy and VODKA; the README says what was seen on each."}}, {"@type": "Question", "name": "Can I save a song I hear on the game's radio?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Hold the radio menu and press X on one of the game's own stations: the song goes to your Liked Songs on Spotify, when Spotify has it."}}, {"@type": "Question", "name": "Does it work on foot?", "acceptedAnswer": {"@type": "Answer", "text": "Yes, through the headphones or earbuds the game sells in its electronics shops."}}, {"@type": "Question", "name": "Does it turn off DLSS frame generation?", "acceptedAnswer": {"@type": "Answer", "text": "No. Nothing is drawn over the game from outside, so frame generation keeps running."}}, {"@type": "Question", "name": "Is it free?", "acceptedAnswer": {"@type": "Answer", "text": "Yes, free and open source under the AGPL-3.0 licence. It is unofficial and not made by Spotify, Rockstar Games or Take-Two."}}]}</script>
 <style>
+  .faq details { border-top: 1px solid var(--line); padding: 16px 0; }
+  .faq summary { cursor: pointer; font-weight: 600; font-size: 18px; }
+  .faq p { color: var(--soft); margin-top: 8px; max-width: 70ch; }
   :root {
     --ground: #0c0b10;
     --raised: #15131b;
@@ -217,6 +224,17 @@
   <section class="wide-shot">
     <div class="words">
       <div>
+        <p class="kicker">New in 0.7.0</p>
+        <h2>Hear it on the game's radio, keep it in your Spotify.</h2>
+      </div>
+      <p>A good song on one of the game's own stations? Hold the radio menu and press X: it goes to your Liked Songs, and the subtitle line says so. Only a sure match is saved. And a song you add to the queue in the Spotify app on your phone plays next in the car.</p>
+    </div>
+    <a class="shot" href="media/catch.jpg"><img loading="lazy" src="media/catch.jpg" width="1920" height="1080" alt="A pickup on a bridge in GTA VI at sunset; the subtitle line says a song of the radio was saved to Liked Songs on Spotify"></a>
+  </section>
+
+  <section class="wide-shot">
+    <div class="words">
+      <div>
         <p class="kicker">On the subtitle line</p>
         <h2>Lyrics, in time with the song.</h2>
       </div>
@@ -246,6 +264,18 @@
       <p>The same panel has a settings page. It says what is still missing and its button does the next step: opens the right web page, takes the key you copied there, opens the login.</p>
       <p>Also there: whose words go on the subtitle line, a volume boost, how much of the game shows through the panel, and its colour.</p>
     </div>
+  </section>
+
+  <section class="faq">
+    <h2 style="margin-bottom:22px">Questions people ask</h2>
+    <details><summary>How do I play Spotify in GTA 6 on PC?</summary><p>Install the VISE loader and AuxVI, open the Spotify app, start the game, get in a car and pick the Spotify station in the radio menu. What the app plays comes out of the car radio. Nothing else has to be set up for that.</p></details>
+    <details><summary>Can I pick my own playlists inside the game?</summary><p>Yes. Connect your account once in the panel's Settings. Then your playlists, albums, podcasts and search are in the radio menu, with covers. That way needs Spotify Premium.</p></details>
+    <details><summary>Do I need Spotify Premium?</summary><p>Only for your library inside the game. Without it the station plays what the Spotify app on your PC plays.</p></details>
+    <details><summary>Which versions of GTA VI does it work with?</summary><p>The Xbox Series build 1.0.2.1 running on PC with the VISE loader. It was tried on LarpCity, larp-more-better, Clancy, Tequila, victory-bogdy and VODKA; the README says what was seen on each.</p></details>
+    <details><summary>Can I save a song I hear on the game's radio?</summary><p>Yes. Hold the radio menu and press X on one of the game's own stations: the song goes to your Liked Songs on Spotify, when Spotify has it.</p></details>
+    <details><summary>Does it work on foot?</summary><p>Yes, through the headphones or earbuds the game sells in its electronics shops.</p></details>
+    <details><summary>Does it turn off DLSS frame generation?</summary><p>No. Nothing is drawn over the game from outside, so frame generation keeps running.</p></details>
+    <details><summary>Is it free?</summary><p>Yes, free and open source under the AGPL-3.0 licence. It is unofficial and not made by Spotify, Rockstar Games or Take-Two.</p></details>
   </section>
 
   <section class="facts">
@@ -289,7 +319,7 @@
         <h3>With the set-up program</h3>
         <ol class="steps">
           <li><b>Run <code>AuxVI-Setup.exe</code></b> from the <a href="https://github.com/MenfaMAN/auxvi/releases/latest">latest release</a>, with the game closed. It finds the game folder, fetches the VISE loader if you have none, and installs, updates or removes the mod. Windows will warn that the publisher is unknown: the program is not signed.</li>
-          <li><b>Or unpack the zip</b> from the same page into the folder that has <code>vodka.exe</code> (with the <a href="https://github.com/letilav0/VISE/releases/tag/v0.9.5">VISE runner bundle 0.9.5</a> already there). An update is the same.</li>
+          <li><b>Or unpack the zip</b> from the same page into the folder of the runner's engine program (with the <a href="https://github.com/letilav0/VISE/releases/tag/v0.9.5">VISE runner bundle 0.9.5</a> already there). An update is the same.</li>
           <li><b>Play.</b> Open the Spotify app, start the game, get in a car, hold the radio button and go to the Spotify tile. For your library in the game, go to Settings in the panel, once.</li>
         </ol>
         <a class="shot" style="margin-top:22px" href="media/setup.png"><img loading="lazy" src="media/setup.png" width="760" height="660" alt="The set-up program: the game folder, six checks with ticks, and an Install button"></a>
@@ -299,7 +329,7 @@
         <h3>Or hand it to your AI agent</h3>
         <p class="soft" style="margin-top:16px">Paste this to it, with your own folder in it. It installs the ready-made download; nothing is built.</p>
         <div class="paste">
-          <pre id="prompt">Install the "AuxVI" mod from https://github.com/MenfaMAN/auxvi on this PC: read AGENTS.md there and follow "Install from the release" for my game folder "&lt;the folder that has vodka.exe&gt;", with the game closed. Show me the disclaimer first, then tell me what to do in the game to connect my Spotify account.</pre>
+          <pre id="prompt">Install the "AuxVI" mod from https://github.com/MenfaMAN/auxvi on this PC: read AGENTS.md there and follow "Install from the release" for my game folder "&lt;the folder of my runner's engine program&gt;", with the game closed. Show me the disclaimer first, then tell me what to do in the game to connect my Spotify account.</pre>
           <div class="foot"><span id="copied" aria-live="polite">Three lines, one paste</span><button class="button" type="button" id="copy">Copy</button></div>
         </div>
       </div>

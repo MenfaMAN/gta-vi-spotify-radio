@@ -1,11 +1,12 @@
-//! Finds the game folder without asking, and tells whether the game runs.
+//! Finds the folder of the program that starts the game without asking, and tells whether the
+//! game runs.
 //!
-//! Looked at, in this order: a running game or launcher, the place VODKA's own installer noted
-//! in the registry, shortcuts to VODKA on the desktop and in the Start menu, and the folder this
-//! program lies in. Everything here only reads.
+//! Looked at: the folder this program lies in, running engines and launchers, the place VODKA's
+//! own installer noted in the registry, shortcuts on the desktop and in the Start menu, and the
+//! folder victory-bogdy's launcher keeps in the user's profile. Everything here only reads.
 
 use crate::{
-    names::GAME_EXE,
+    runners::{self, Found},
     win::{from_wide, wide},
 };
 use std::{
@@ -22,21 +23,37 @@ use windows_sys::Win32::{
     },
 };
 
-const LAUNCHER_EXE: &str = "vodka-launcher.exe";
 const UNINSTALL_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\VODKA";
 
-/// Whether the game runs right now.
-pub fn game_running() -> bool {
-    !processes(&[GAME_EXE]).is_empty()
+/// Whether an engine runs from this folder right now. One whose folder Windows does not tell
+/// counts as this one. Another runner's game, in another folder, is not in the way.
+pub fn engine_running(folder: &Path) -> bool {
+    program_running(&runners::engine_names(), folder)
 }
 
-/// The first place that has vodka.exe.
-pub fn game_folder() -> Option<PathBuf> {
-    candidates().into_iter().find(|folder| folder.join(GAME_EXE).is_file())
+fn program_running(names: &[&str], folder: &Path) -> bool {
+    processes(names).into_iter().any(|id| process_folder(id).is_none_or(|place| runners::same_folder(&place, folder)))
+}
+
+/// Every engine found without asking. If this program lies beside one, only that one.
+pub fn engines() -> Vec<Found> {
+    let own = env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf));
+    let beside_us = own.iter().flat_map(|folder| folder.ancestors().take(2)).map(runners::beside).find(|found| !found.is_empty());
+    if let Some(found) = beside_us {
+        return found;
+    }
+    let mut found: Vec<Found> = candidates().iter().flat_map(|folder| runners::beside(folder)).collect();
+    found.extend(runners::bogdy(runners::local_app_data().as_deref()));
+    runners::distinct(found)
+}
+
+/// The names that lead to an engine: its own and its launchers'.
+fn leading_names() -> Vec<&'static str> {
+    [runners::engine_names(), runners::LAUNCHERS.to_vec()].concat()
 }
 
 fn candidates() -> Vec<PathBuf> {
-    let mut found: Vec<PathBuf> = processes(&[GAME_EXE, LAUNCHER_EXE]).into_iter().filter_map(process_folder).collect();
+    let mut found: Vec<PathBuf> = processes(&leading_names()).into_iter().filter_map(process_folder).collect();
     for root in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
         found.extend(registry_text(root, UNINSTALL_KEY, "InstallLocation").map(PathBuf::from));
     }
@@ -44,10 +61,6 @@ fn candidates() -> Vec<PathBuf> {
         if let Ok(data) = fs::read(&file) {
             found.extend(folders_in_shortcut(&data).into_iter().map(PathBuf::from));
         }
-    }
-    if let Some(folder) = env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf)) {
-        found.extend(folder.parent().map(Path::to_path_buf));
-        found.insert(0, folder);
     }
     found
 }
@@ -145,7 +158,7 @@ fn is_shortcut(file: &Path) -> bool {
     named && fs::metadata(file).is_ok_and(|meta| meta.is_file() && meta.len() < 64 * 1024)
 }
 
-/// The folders of every path to the game or its launcher written in a shortcut file.
+/// The folders of every path to an engine or a launcher written in a shortcut file.
 /// A shortcut holds its target as plain text, in 8-bit or in 16-bit letters, among other bytes.
 pub fn folders_in_shortcut(data: &[u8]) -> Vec<String> {
     let narrow: Vec<u16> = data.iter().map(|&byte| byte as u16).collect();
@@ -171,11 +184,11 @@ fn in_a_path(unit: u16) -> bool {
     }
 }
 
-/// The folders of the paths in a run of text that end in the game's or the launcher's file name.
+/// The folders of the paths in a run of text that end in the file name of an engine or a launcher.
 fn folders_in_text(text: &str) -> Vec<String> {
     let lower = text.to_ascii_lowercase();
     let mut found = Vec::new();
-    for name in [GAME_EXE, LAUNCHER_EXE] {
+    for name in leading_names() {
         let ending = format!("\\{name}");
         let mut from = 0;
         while let Some(at) = lower[from..].find(&ending).map(|at| at + from) {
@@ -210,6 +223,26 @@ mod tests {
             data.extend([0, 0, 9, 9]);
             assert_eq!(folders_in_shortcut(&data), ["E:\\My Games\\VODKA"]);
         }
+    }
+
+    #[test]
+    fn the_other_runners_shortcuts_are_read_too() {
+        assert_eq!(folders_in_text("D:\\Games\\Clancy\\Clancy Launcher.exe"), ["D:\\Games\\Clancy"]);
+        assert_eq!(folders_in_text("D:\\Larp\\series-x.cmd"), ["D:\\Larp"]);
+        assert_eq!(folders_in_text("D:\\lmb\\larp-launcher.exe"), ["D:\\lmb"]);
+        assert_eq!(folders_in_text("D:\\t\\Tequila.exe"), ["D:\\t"]);
+    }
+
+    /// This test program stands in for an engine: it runs, from a folder that is known.
+    #[test]
+    fn only_a_program_running_from_the_same_folder_counts() {
+        let me = env::current_exe().expect("a path");
+        let name = me.file_name().map(|name| name.to_string_lossy().to_string()).expect("a name");
+        let folder = me.parent().expect("a folder");
+        assert!(program_running(&[&name], folder));
+        assert!(program_running(&[&name.to_uppercase()], &folder.join("..").join(folder.file_name().expect("a name"))));
+        assert!(!program_running(&[&name], folder.parent().expect("a folder")));
+        assert!(!program_running(&["no-such-engine.exe"], folder));
     }
 
     #[test]

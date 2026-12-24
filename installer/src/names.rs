@@ -1,11 +1,10 @@
-//! The names of the files and folders the mod uses inside the game folder.
+//! The names of the files and folders the mod uses inside the game folder: the folder of the
+//! program the game runs in (see runners.rs).
 
 /// The mod's name as people see it.
 pub const TITLE: &str = "AuxVI";
 /// What it was called up to 0.4.0: an older copy still says so in its INSTALL.txt.
 pub const FORMER_TITLE: &str = "Spotify for GTA VI";
-/// The game's program. The folder that has it is the game folder.
-pub const GAME_EXE: &str = "vodka.exe";
 /// The plugin file.
 pub const PLUGIN: &str = "plugins/spotify_radio.asi";
 /// The settings file the plugin writes on its first start.

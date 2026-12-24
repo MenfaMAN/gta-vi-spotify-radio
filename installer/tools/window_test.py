@@ -1,9 +1,11 @@
 """Clicks the real window through an install and a removal, against a TEST folder, and saves a
-picture of every step. The window is opened without taking the keyboard from what you are doing.
+picture of every step. The window opens on a desktop of its own: nothing shows on the screen, and
+the keyboard stays where it is.
 
-  python window_test.py <AuxVI-Setup.exe> <test game folder> <folder for the pictures>
+  python window_test.py <AuxVI-Setup.exe> <test game folder> <folder for the pictures> [--pick N]
 
-The test folder must have a (dummy) vodka.exe and the loader's files. Never name the real game
+The test folder must have a (dummy) engine, in it or below it, with the loader's files beside it.
+With several engines the window asks which: --pick 2 presses the second. Never name the real game
 folder here: this script presses Install and Remove. It ends with 0 when every step showed what
 it should and the test folder is the same afterwards as before.
 """
@@ -33,7 +35,39 @@ gdi32.GetDIBits.argtypes = [HANDLE, HANDLE, wintypes.UINT, wintypes.UINT, ctypes
 gdi32.DeleteObject.argtypes = [HANDLE]
 gdi32.DeleteDC.argtypes = [HANDLE]
 
+user32.CreateDesktopW.restype = HANDLE
+user32.CreateDesktopW.argtypes = [wintypes.LPCWSTR, ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p]
+user32.SetThreadDesktop.argtypes = [HANDLE]
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+kernel32.WaitForSingleObject.argtypes = [HANDLE, wintypes.DWORD]
+kernel32.TerminateProcess.argtypes = [HANDLE, wintypes.UINT]
+
 WIDTH = 760  # the window's inside at 100%
+DESKTOP = "auxvi-setup-test"
+ENGINES = ["vodka.exe", "larp.exe", "larp-znver5.exe", "clancy.exe", "tequila.exe", "victory-amd.exe"]
+
+
+class Startup(ctypes.Structure):
+    _fields_ = [("cb", wintypes.DWORD), ("reserved", wintypes.LPWSTR), ("desktop", wintypes.LPWSTR), ("title", wintypes.LPWSTR)]
+    _fields_ += [(name, wintypes.DWORD) for name in ("x", "y", "xsize", "ysize", "xchars", "ychars", "fill", "flags")]
+    _fields_ += [("show", wintypes.WORD), ("reserved2", wintypes.WORD), ("reserved3", ctypes.c_void_p), ("stdin", HANDLE), ("stdout", HANDLE), ("stderr", HANDLE)]
+
+
+class Process(ctypes.Structure):
+    _fields_ = [("process", HANDLE), ("thread", HANDLE), ("pid", wintypes.DWORD), ("tid", wintypes.DWORD)]
+
+
+def start(command):
+    """Starts a program on a desktop nobody looks at, and moves this script there too."""
+    desktop = user32.CreateDesktopW(DESKTOP, None, None, 0, 0x10000000, None)
+    if not desktop or not user32.SetThreadDesktop(desktop):
+        sys.exit("no desktop of its own could be made for the test")
+    how = Startup(cb=ctypes.sizeof(Startup), desktop=DESKTOP)
+    made = Process()
+    line = ctypes.create_unicode_buffer(subprocess.list2cmdline(command))
+    if not kernel32.CreateProcessW(None, line, None, None, False, 0, None, None, ctypes.byref(how), ctypes.byref(made)):
+        sys.exit("the program could not be started")
+    return made
 
 
 def window_of(pid, seconds=15):
@@ -104,30 +138,31 @@ def snapshot(folder):
 
 
 def main():
-    if len(sys.argv) != 4:
+    args = sys.argv[1:]
+    pick = int(args.pop(args.index("--pick") + 1)) if "--pick" in args else 0
+    args = [arg for arg in args if arg != "--pick"]
+    if len(args) != 3:
         sys.exit(__doc__)
-    exe, game, out = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
-    if not (game / "vodka.exe").is_file() or (game / "vodka.exe").stat().st_size > 4096:
-        sys.exit("the test folder needs a small dummy vodka.exe: this is never run against a real game")
+    exe, game, out = args[0], Path(args[1]), Path(args[2])
+    engines = [file for file in game.rglob("*.exe") if file.name.lower() in ENGINES]
+    if not engines or any(file.stat().st_size > 4096 for file in engines):
+        sys.exit("the test folder needs a small dummy engine: this is never run against a real game")
     out.mkdir(parents=True, exist_ok=True)
     ctypes.WinDLL("shcore").SetProcessDpiAwareness(2)
     before = snapshot(game)
-    how = subprocess.STARTUPINFO()
-    how.dwFlags = subprocess.STARTF_USESHOWWINDOW
-    how.wShowWindow = 4  # shown, but the keyboard stays where it is
-    program = subprocess.Popen([exe, "--folder", str(game)], startupinfo=how)
+    program = start([str(Path(exe).resolve()), "--folder", str(game.resolve())])
     window = window_of(program.pid)
     time.sleep(1.0)
-    plugin = game / "plugins" / "spotify_radio.asi"
-    steps = [
-        ("1-start", None, lambda: not plugin.exists()),
-        ("2-disclaimer", (628, 609), lambda: not plugin.exists()),
-        ("3-install-pressed-without-the-tick", (628, 609), lambda: not plugin.exists()),
-        ("4-ticked", (44, 542), lambda: not plugin.exists()),
-        ("5-installed", (628, 609), lambda: plugin.is_file()),
-        ("6-check-my-setup", (114, 609), lambda: plugin.is_file()),
-        ("7-remove-page", (264, 609), lambda: plugin.is_file()),
-        ("8-removed", (628, 609), lambda: not plugin.exists()),
+    placed = lambda: [str(file.relative_to(game)) for file in game.rglob("spotify_radio.asi")]
+    choose = [("0-choose", None, lambda: not placed()), ("1-chosen", (380, 131 + 72 * (pick - 1)), lambda: not placed())]
+    steps = (choose if pick else [("1-start", None, lambda: not placed())]) + [
+        ("2-disclaimer", (628, 609), lambda: not placed()),
+        ("3-install-pressed-without-the-tick", (628, 609), lambda: not placed()),
+        ("4-ticked", (44, 542), lambda: not placed()),
+        ("5-installed", (628, 609), lambda: len(placed()) == 1),
+        ("6-check-my-setup", (114, 609), lambda: len(placed()) == 1),
+        ("7-remove-page", (264, 609), lambda: len(placed()) == 1),
+        ("8-removed", (628, 609), lambda: not placed()),
     ]
     good = True
     seen = []
@@ -138,12 +173,10 @@ def main():
         fine = expected() and pixels not in seen[-1:] if where and name != "3-install-pressed-without-the-tick" else expected()
         seen.append(pixels)
         good = good and fine
-        print(("OK" if fine else "MISSING") + f": {name}, {size(window)[0]} x {size(window)[1]}, plugin file there: {plugin.is_file()}", flush=True)
+        print(("OK" if fine else "MISSING") + f": {name}, {size(window)[0]} x {size(window)[1]}, plugin file: {', '.join(placed()) or 'none'}", flush=True)
     user32.PostMessageW(window, 0x0010, 0, 0)
-    try:
-        program.wait(5)
-    except subprocess.TimeoutExpired:
-        program.kill()
+    if kernel32.WaitForSingleObject(program.process, 5000) != 0:
+        kernel32.TerminateProcess(program.process, 1)
         good = False
         print("MISSING: the window did not close when asked", flush=True)
     same = snapshot(game) == before

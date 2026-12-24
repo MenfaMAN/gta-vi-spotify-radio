@@ -85,6 +85,7 @@ impl Connect {
         match (work, self.library.user()) {
             (Some(Login::Waiting), _) => Login::Waiting,
             (_, Some(user)) if self.library.narrow() => Login::Older(user),
+            (_, Some(user)) if !self.library.may_save() => Login::NoSaving(user),
             (_, Some(user)) => Login::Connected(user),
             (Some(failed), None) => failed,
             (None, None) if self.client.is_some() => Login::HasClient,
@@ -310,6 +311,7 @@ mod tests {
         assert!(needs_the_listener(App::NotUsed, &Player::Missing, &none));
         assert!(needs_the_listener(App::NotUsed, &Player::Ready, &none) && needs_the_listener(App::NotUsed, &Player::NeedsPairing, &connected));
         assert!(!needs_the_listener(App::NotUsed, &Player::Ready, &connected) && !needs_the_listener(App::NotUsed, &Player::Starting, &Login::Waiting));
+        assert!(!needs_the_listener(App::NotUsed, &Player::Ready, &Login::NoSaving("ada".into())));
         // The Spotify app is the sound: Home, whether the app plays or has to be opened first.
         for app in [App::Open, App::Closed] {
             assert!(!needs_the_listener(app, &Player::Missing, &none) && !needs_the_listener(app, &Player::NeedsKey, &Login::Failed("refused".into())));

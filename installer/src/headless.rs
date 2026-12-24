@@ -8,6 +8,7 @@ use crate::{
     loader,
     names::TITLE,
     payload::Payload,
+    runners::{self, Found},
     ui, win,
 };
 use std::{
@@ -16,22 +17,26 @@ use std::{
 };
 
 const USAGE: &str = "AuxVI-Setup.exe                 opens the window
-  --folder <game folder>                       opens the window on that folder
-  --check <game folder>                        prints what is there and what to do next
-  --install <game folder> --accept-disclaimer  installs or updates (the game must be closed)
-  --remove <game folder> [--settings-too]      removes; with --settings-too also your settings and login
-  --get-loader <game folder> [--from <zip>]    downloads the VISE loader (or takes the bundle's zip
+  --folder <folder>                            opens the window on that folder
+  --check <folder>                             prints what is there and what to do next
+  --install <folder> --accept-disclaimer       installs or updates (the game must be closed)
+  --remove <folder> [--settings-too]           removes; with --settings-too also your settings and login
+  --get-loader <folder> [--from <zip>]         downloads the VISE loader (or takes the bundle's zip
                                                you downloaded), checks its hash and unpacks it
-  --find                                       prints the game folder this program finds by itself
+  --find                                       prints the folders this program finds by itself
   --picture <out.png> [--state <name>] [--scale <number>]   draws the window into a PNG file;
                                                states: fresh, installed, missing-loader, update, running, no-folder,
-                                               wrong-folder, no-plugin, downloading, disclaimer, disclaimer-end, remove
+                                               wrong-folder, no-plugin, downloading, disclaimer, disclaimer-end, remove,
+                                               choose, choose-many, other-loader, loader-off, vice-mods, vice-mods-folder
   --version                                    prints the version of the mod inside
 
+<folder> is the folder of the program you start the game with. The folder above it will do too.
+
 Lines start with OK, MISSING, NOTE or DO. The program ends with 0 when all went well, 1 for a
-wrong command, 2 when --check finds the mod not ready, 3 game running, 4 no vodka.exe in the
-folder, 5 no plugin inside this installer, 6 disclaimer not accepted, 7 loader missing,
-8 download failed, 9 a file could not be read or written.";
+wrong command, 2 when --check finds the mod not ready, 3 game running, 4 no program that starts
+the game in or near the folder, 5 no plugin inside this installer, 6 disclaimer not accepted,
+7 loader missing or not whole, 8 download failed, 9 a file could not be read or written,
+10 several programs that start the game there: give the folder of one.";
 
 #[derive(Debug, PartialEq)]
 pub enum Command {
@@ -53,7 +58,7 @@ fn after<'a>(args: &'a [String], word: &str) -> Option<&'a str> {
 
 pub fn parse(args: &[String]) -> Result<Command, String> {
     let has = |word: &str| args.iter().any(|arg| arg == word);
-    let folder = |word: &str| after(args, word).map(PathBuf::from).ok_or(format!("{word} needs the game folder after it."));
+    let folder = |word: &str| after(args, word).map(PathBuf::from).ok_or(format!("{word} needs a folder after it: the one of the program you start the game with."));
     match args.first().map(String::as_str) {
         Some("--help" | "-h" | "/?") => Ok(Command::Help),
         Some("--version") => Ok(Command::Version),
@@ -99,7 +104,7 @@ pub fn run(args: &[String]) -> i32 {
     let mut stdout = std::io::stdout();
     let mut out = Out(&mut stdout);
     match parse(args) {
-        Ok(command) => execute(command, &Payload::embedded(), find::game_running(), &mut out),
+        Ok(command) => execute(command, &Payload::embedded(), &find::engine_running, &mut out),
         Err(text) => {
             out.say("MISSING", &text);
             let _ = writeln!(out.0, "{USAGE}");
@@ -108,20 +113,75 @@ pub fn run(args: &[String]) -> i32 {
     }
 }
 
-pub fn execute(command: Command, payload: &Payload, running: bool, out: &mut Out) -> i32 {
-    match command {
+/// What the program ends with when a folder leads to several engines.
+const SEVERAL: i32 = 10;
+
+fn one_line(found: &Found) -> String {
+    let chosen = if found.chosen { ", the version its launcher starts" } else { "" };
+    format!("{} ({}{chosen}) is in {}", found.engine.name(), found.engine.exe, found.folder.display())
+}
+
+/// The engine's folder for the folder that was given. The given one itself when there is none, so
+/// that the command says what is missing. The number to end with when it is not clear.
+fn resolve(given: &Path, out: &mut Out) -> Result<PathBuf, i32> {
+    let search = runners::search(given, runners::local_app_data().as_deref());
+    match &search.found[..] {
+        [] => {
+            if search.cut {
+                out.say("NOTE", "There are too many folders below this one to look through them all.");
+            }
+            Ok(given.to_path_buf())
+        }
+        [one] => {
+            if !runners::same_folder(&one.folder, given) {
+                out.say("NOTE", &format!("The folder is {}", one.folder.display()));
+            }
+            Ok(one.folder.clone())
+        }
+        several => {
+            out.say("MISSING", "Several programs that start the game are there. Nothing was changed.");
+            for one in several {
+                out.say("NOTE", &one_line(one));
+            }
+            out.say("DO", "Give the folder of the one you want.");
+            Err(SEVERAL)
+        }
+    }
+}
+
+/// `running`: whether an engine runs from a folder.
+pub fn execute(command: Command, payload: &Payload, running: &dyn Fn(&Path) -> bool, out: &mut Out) -> i32 {
+    match with_folder(command, payload, running, out) {
+        Ok(code) | Err(code) => code,
+    }
+}
+
+fn with_folder(command: Command, payload: &Payload, running: &dyn Fn(&Path) -> bool, out: &mut Out) -> Result<i32, i32> {
+    Ok(match command {
         Command::Help => {
             let _ = writeln!(out.0, "{USAGE}");
             0
         }
         Command::Version => version(payload, out),
         Command::Find => found(out),
-        Command::Check(folder) => check(&folder, payload, running, out),
-        Command::Install { folder, accepted } => report(install::install(&folder, payload, accepted, running, &win::now()), &folder, payload, out),
-        Command::Remove { folder, purge } => report(install::remove(&folder, purge, running), &folder, payload, out),
-        Command::GetLoader { folder, from } => get_loader(&folder, from.as_deref(), payload, running, out),
+        Command::Check(folder) => {
+            let folder = resolve(&folder, out)?;
+            check(&folder, payload, running(&folder), out)
+        }
+        Command::Install { folder, accepted } => {
+            let folder = resolve(&folder, out)?;
+            report(install::install(&folder, payload, accepted, running(&folder), &win::now()), &folder, payload, out)
+        }
+        Command::Remove { folder, purge } => {
+            let folder = resolve(&folder, out)?;
+            report(install::remove(&folder, purge, running(&folder)), &folder, payload, out)
+        }
+        Command::GetLoader { folder, from } => {
+            let folder = resolve(&folder, out)?;
+            get_loader(&folder, from.as_deref(), payload, running(&folder), out)
+        }
         Command::Picture { out: file, state, scale } => picture(&file, &state, scale, payload, out),
-    }
+    })
 }
 
 fn version(payload: &Payload, out: &mut Out) -> i32 {
@@ -134,16 +194,15 @@ fn version(payload: &Payload, out: &mut Out) -> i32 {
 }
 
 fn found(out: &mut Out) -> i32 {
-    match find::game_folder() {
-        Some(folder) => {
-            out.say("OK", &format!("the game folder is {}", folder.display()));
-            0
-        }
-        None => {
-            out.say("MISSING", "No game folder was found. Give the folder that has vodka.exe.");
-            Fail::NoGame.code()
-        }
+    let found = find::engines();
+    for one in &found {
+        out.say("OK", &one_line(one));
     }
+    if found.is_empty() {
+        out.say("MISSING", "Nothing was found. Give the folder of the program you start the game with.");
+        return Fail::NoGame.code();
+    }
+    0
 }
 
 /// Prints the six lines and the next step.
@@ -158,7 +217,7 @@ fn check(folder: &Path, payload: &Payload, running: bool, out: &mut Out) -> i32 
         out.say(kind, &check.text);
     }
     out.say("DO", &state.next_step());
-    match (state.game, state.ready()) {
+    match (state.game(), state.ready()) {
         (false, _) => Fail::NoGame.code(),
         (true, true) => 0,
         (true, false) => 2,
@@ -183,10 +242,16 @@ fn report(outcome: Result<Done, Fail>, folder: &Path, payload: &Payload, out: &m
 
 fn get_loader(folder: &Path, from: Option<&Path>, payload: &Payload, running: bool, out: &mut Out) -> i32 {
     if !install::has_game(folder) {
-        return report(Err(Fail::NoGame), folder, payload, out);
+        return report(Err(install::no_game(folder)), folder, payload, out);
     }
     if running {
         return report(Err(Fail::Running), folder, payload, out);
+    }
+    if let Some(done) = install::loader_that_stays(folder) {
+        return report(Ok(done), folder, payload, out);
+    }
+    if let Some(what) = loader::in_the_way(folder, &mut HashCache::default()) {
+        return report(Err(Fail::OtherLoader(what)), folder, payload, out);
     }
     let fetched = match from {
         Some(file) => std::fs::read(file).map_err(|error| format!("Could not read {}: {error}. Give the bundle's zip file.", file.display())),
@@ -229,7 +294,7 @@ fn picture(file: &Path, state: &str, scale: f32, payload: &Payload, out: &mut Ou
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{with_payload, Folder};
+    use crate::testing::{with_payload, Folder, LAYOUTS};
 
     fn args(words: &[&str]) -> Vec<String> {
         words.iter().map(|word| word.to_string()).collect()
@@ -239,7 +304,7 @@ mod tests {
     fn run_with(words: &[&str], running: bool) -> (i32, String) {
         let mut lines = Vec::new();
         let code = with_payload("1.0.0", |payload| match parse(&args(words)) {
-            Ok(command) => execute(command, payload, running, &mut Out(&mut lines)),
+            Ok(command) => execute(command, payload, &|_| running, &mut Out(&mut lines)),
             Err(_) => 1,
         });
         (code, String::from_utf8_lossy(&lines).to_string())
@@ -267,7 +332,7 @@ mod tests {
         let (code, lines) = run_with(&["--check", &place], false);
         assert_eq!(code, 2);
         assert_eq!(lines.lines().count(), 7);
-        assert!(lines.starts_with("OK: vodka.exe is in this folder.\n"));
+        assert!(lines.starts_with("OK: VODKA is in this folder (vodka.exe).\n"));
         assert!(lines.ends_with("DO: Everything is ready. Press Install.\n"));
 
         let (code, lines) = run_with(&["--install", &place], false);
@@ -296,6 +361,61 @@ mod tests {
     }
 
     #[test]
+    fn a_whole_life_in_every_layout_from_the_downloads_folder() {
+        for layout in LAYOUTS {
+            let root = Folder::layout("life", &layout);
+            root.put(&format!("{}/xinput1_4.dll", layout.engine), b"their loader");
+            root.put(&format!("{}/vise_core.dll", layout.engine), b"their core");
+            let place = root.path(layout.root).display().to_string();
+            let before = root.snapshot();
+            let (code, lines) = run_with(&["--check", &place], false);
+            assert_eq!(code, 2, "{lines}");
+            assert!(lines.contains(&format!("OK: {} is in this folder (", layout.name)), "{lines}");
+            let (code, lines) = run_with(&["--install", &place, "--accept-disclaimer"], true);
+            assert_eq!(code, 3, "{lines}");
+            assert_eq!(root.snapshot(), before);
+            let (code, lines) = run_with(&["--install", &place, "--accept-disclaimer"], false);
+            assert_eq!(code, 0, "{lines}");
+            assert!(root.has(&format!("{}/plugins/spotify_radio.asi", layout.engine)), "{}", layout.name);
+            assert_eq!(run_with(&["--check", &place], false).0, 0);
+            assert_eq!(run_with(&["--remove", &place], false).0, 0);
+            assert_eq!(root.snapshot(), before, "{}", layout.name);
+        }
+    }
+
+    #[test]
+    fn several_are_named_and_nothing_is_done() {
+        let folder = Folder::new("headless-several");
+        folder.put("one/bin/clancy.exe", b"engine");
+        folder.put("two/tequila.exe", b"engine");
+        let before = folder.snapshot();
+        let place = folder.root().display().to_string();
+        for words in [vec!["--check", &place], vec!["--install", &place, "--accept-disclaimer"], vec!["--remove", &place], vec!["--get-loader", &place]] {
+            let (code, lines) = run_with(&words, false);
+            assert_eq!(code, 10, "{lines}");
+            assert!(lines.contains("NOTE: Tequila (tequila.exe) is in ") && lines.contains("NOTE: Clancy (clancy.exe) is in "), "{lines}");
+        }
+        assert_eq!(folder.snapshot(), before);
+    }
+
+    #[test]
+    fn a_loader_that_is_there_is_never_fetched_over() {
+        let folder = Folder::with_loader("headless-loader");
+        folder.put("vise-bundle.json", br#"{"version": "0.9.10"}"#);
+        let place = folder.root().display().to_string();
+        let before = folder.snapshot();
+        // Before any download: the made-up zip is not even read.
+        let (code, lines) = run_with(&["--get-loader", &place, "--from", "no-such.zip"], false);
+        assert_eq!(code, 0, "{lines}");
+        assert!(lines.contains("OK: A VISE loader 0.9.10 is here already and was left as it is."), "{lines}");
+        assert_eq!(folder.snapshot(), before);
+        std::fs::rename(folder.path("xinput1_4.dll"), folder.path("xinput1_4.dll.off")).expect("renames");
+        let (code, lines) = run_with(&["--get-loader", &place, "--from", "no-such.zip"], false);
+        assert_eq!(code, 7, "{lines}");
+        assert!(lines.contains("Mods are switched off here"), "{lines}");
+    }
+
+    #[test]
     fn a_folder_without_the_game_ends_with_4() {
         let folder = Folder::new("headless-no-game");
         let place = folder.root().display().to_string();
@@ -310,7 +430,7 @@ mod tests {
         let (code, lines) = run_with(&["--version"], false);
         assert_eq!((code, lines.as_str()), (0, "OK: AuxVI 1.0.0 is inside this installer.\n"));
         let mut lines = Vec::new();
-        let code = execute(Command::Version, &Payload { version: "", files: &[] }, false, &mut Out(&mut lines));
+        let code = execute(Command::Version, &Payload { version: "", files: &[] }, &|_| false, &mut Out(&mut lines));
         assert_eq!(code, 5);
         assert!(String::from_utf8_lossy(&lines).contains("no plugin inside this installer"));
     }

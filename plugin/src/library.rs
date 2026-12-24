@@ -112,6 +112,20 @@ impl Library {
         self.api().is_some_and(|api| api.narrow())
     }
 
+    /// The login can save songs to the Liked Songs.
+    pub fn may_save(&self) -> bool {
+        self.api().is_some_and(|api| api.may_save())
+    }
+
+    /// A song was added to the liked songs: their list is fetched anew when it is next looked at, and what is
+    /// known of it stays in view until then.
+    pub fn liked_changed(&self) {
+        let mut lists = self.lists();
+        for (_, listing) in lists.iter_mut().filter(|(source, _)| matches!(source, Source::Tracks(of) if of.ends_with(":collection"))) {
+            *listing = Arc::new(Listing { fetched_at: None, ..listing.as_ref().clone() });
+        }
+    }
+
     /// The id of the listener's app, as the login has it.
     pub fn client_id(&self) -> Option<String> {
         self.api().map(|api| api.client_id()).filter(|id| !id.is_empty())

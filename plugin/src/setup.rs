@@ -35,6 +35,9 @@ pub enum Login {
     Connected(String),
     /// The same, with a login made before something that is asked for now: logging in again mends it.
     Older(String),
+    /// Connected, and all is well, but for saving songs heard on the game's stations: logging in again, for
+    /// whoever wants that, adds it.
+    NoSaving(String),
     /// The browser was opened; the listener has not agreed there yet.
     Waiting,
     Failed(String),
@@ -105,12 +108,13 @@ pub fn library_row(login: &Login, take: &str) -> Row {
     let (state, about) = match login {
         Login::Connected(user) => (format!("Connected as {user}"), "Your playlists, podcasts and albums.".to_string()),
         Login::Older(user) => (format!("Connected as {user}: log in once more"), format!("Home's recently played needs your word for it. {take} opens your browser: press Continue to Spotify there, then Agree.")),
+        Login::NoSaving(user) => (format!("Connected as {user}"), format!("To save songs from the game's own stations too, log in once more: {take} opens your browser.")),
         Login::Waiting => ("Waiting for you in the browser".to_string(), "Press Continue to Spotify there, then Agree, and come back.".to_string()),
         Login::Failed(why) => ("The login did not work".to_string(), format!("{why}. {take} tries again.")),
         Login::HasClient => ("Ready to log in".to_string(), format!("{take} opens your browser: press Continue to Spotify there, then Agree.")),
         Login::NoClient => ("Not connected".to_string(), format!("Spotify wants you to have an app of your own. {take} opens the steps in your browser: do them yourself or have them filled in, then {take} again.")),
     };
-    Row { title: "Spotify library", state, about, good: matches!(login, Login::Connected(_)) }
+    Row { title: "Spotify library", state, about, good: matches!(login, Login::Connected(_) | Login::NoSaving(_)) }
 }
 
 /// What taking the player's row does, with `copied` on the clipboard.
@@ -135,7 +139,7 @@ pub fn library_step(login: &Login, copied: Option<&str>) -> Step {
     match (login, copied_id) {
         (Login::Waiting, _) => Step::Nothing("Go on in your browser: Continue to Spotify, then Agree"),
         (Login::Connected(_), None) => Step::Nothing("The library is connected"),
-        (Login::Older(_), None) => Step::LogIn,
+        (Login::Older(_) | Login::NoSaving(_), None) => Step::LogIn,
         (_, Some(id)) => Step::TakeClient(id),
         (Login::NoClient, None) => Step::OpenAppPage,
         (Login::HasClient | Login::Failed(_), None) => Step::LogIn,
@@ -217,6 +221,10 @@ mod tests {
         let older = library_row(&Login::Older("ada".into()), "X");
         assert!(!older.good && older.state.starts_with("Connected as ada") && older.about.contains("X opens your browser"));
         assert_eq!(library_step(&Login::Older("ada".into()), None), Step::LogIn);
+        // A login that only cannot save songs is as good as it ever was; whoever wants that takes the row.
+        let row = library_row(&Login::NoSaving("ada".into()), "X");
+        assert!(row.good && row.state == "Connected as ada" && row.about.contains("log in once more: X opens your browser"));
+        assert_eq!(library_step(&Login::NoSaving("ada".into()), None), Step::LogIn);
         assert_eq!(library_row(&Login::Failed("Spotify refused the login".into()), "X").about, "Spotify refused the login. X tries again.");
     }
 

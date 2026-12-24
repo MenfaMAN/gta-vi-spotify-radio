@@ -1,14 +1,17 @@
 //! Puts the mod into a game folder and takes it out again.
 //!
-//! Everything put in place is written to the list in the game folder (see manifest.rs). A file
+//! The game folder is the one that has the engine. Everything put in place is written to the list there (see manifest.rs). A file
 //! that is replaced is copied to `plugins/spotify_radio/backup/<time>/` first. Removing takes out
 //! what the list names and nothing else.
 
 use crate::{
-    hash, ini, loader,
+    hash::{self, HashCache},
+    ini,
+    loader::{self, InTheWay},
     manifest::{self, same, Entry, IniChange, Manifest},
     names::*,
     payload::Payload,
+    runners::{self, Kind as Runner},
     zip::Archive,
 };
 use std::{
@@ -20,10 +23,14 @@ use std::{
 #[derive(Clone, Debug, PartialEq)]
 pub enum Fail {
     NoGame,
+    /// The folder is one Vice Mods VI looks after, with a loader of its own.
+    ViceMods,
     Running,
     NoPayload,
     NotAccepted,
     NoLoader,
+    /// Another loader is there and not whole.
+    OtherLoader(InTheWay),
     Download(String),
     Files(String),
 }
@@ -33,10 +40,10 @@ impl Fail {
     pub fn code(&self) -> i32 {
         match self {
             Fail::Running => 3,
-            Fail::NoGame => 4,
+            Fail::NoGame | Fail::ViceMods => 4,
             Fail::NoPayload => 5,
             Fail::NotAccepted => 6,
-            Fail::NoLoader => 7,
+            Fail::NoLoader | Fail::OtherLoader(_) => 7,
             Fail::Download(_) => 8,
             Fail::Files(_) => 9,
         }
@@ -45,11 +52,13 @@ impl Fail {
     /// What to tell the person, with what to do about it.
     pub fn sentence(&self) -> String {
         match self {
-            Fail::NoGame => "This folder has no vodka.exe. Choose the folder that has it.".into(),
+            Fail::NoGame => "No program that starts the game was found here. Choose the folder of the program you start the game with.".into(),
+            Fail::ViceMods => "This folder is looked after by Vice Mods VI, which has a VISE loader of its own. Nothing was changed: add AuxVI in that app.".into(),
             Fail::Running => "The game is running. Close it and try again. Nothing was changed.".into(),
             Fail::NoPayload => "There is no plugin inside this installer. Get the full installer, or use the zip.".into(),
             Fail::NotAccepted => "Nothing was installed. Read the disclaimer and accept it first.".into(),
             Fail::NoLoader => "The VISE loader is missing. Get the loader first, then install.".into(),
+            Fail::OtherLoader(what) => what.sentence(),
             Fail::Download(text) | Fail::Files(text) => text.clone(),
         }
     }
@@ -78,7 +87,16 @@ pub struct Done {
 }
 
 pub fn has_game(app: &Path) -> bool {
-    app.join(GAME_EXE).is_file()
+    runners::engine_in(app).is_some()
+}
+
+/// What to say when a folder has no engine.
+pub fn no_game(app: &Path) -> Fail {
+    if runners::is_vice_mods(app) {
+        Fail::ViceMods
+    } else {
+        Fail::NoGame
+    }
 }
 
 pub fn has_loader(app: &Path) -> bool {
@@ -239,6 +257,7 @@ fn fix_vise_ini(app: &Path, list: &mut Manifest, stamp: &Stamp, done: &mut Done)
             "vise.ini is saved in a form this program cannot change. Open it and put these two lines under [vise] yourself: enable_overlay = false and frame_gen_compat = safe. Then try again.".into(),
         ));
     }
+    let was_drawing = ini::value(&text, ini::SECTION, "enable_overlay").is_none_or(|value| !value.eq_ignore_ascii_case("false"));
     let kept = copy_aside(app, VISE_INI, stamp, list)?;
     let mut changed = text.clone();
     let mut was = Vec::new();
@@ -259,13 +278,16 @@ fn fix_vise_ini(app: &Path, list: &mut Manifest, stamp: &Stamp, done: &mut Done)
         });
     }
     done.lines.push(format!("vise.ini now keeps frame generation on. The old file is kept in {kept}."));
+    if was_drawing && drawing_plugins(app) {
+        done.lines.push("Other mods that draw with ViceHook's overlay stay hidden with these settings. Removing AuxVI brings the old ones back.".into());
+    }
     Ok(())
 }
 
 /// Installs the payload, or puts it in the place of the version that is there.
 pub fn install(app: &Path, payload: &Payload, accepted: bool, running: bool, stamp: &Stamp) -> Result<Done, Fail> {
     if !has_game(app) {
-        return Err(Fail::NoGame);
+        return Err(no_game(app));
     }
     if payload.is_empty() {
         return Err(Fail::NoPayload);
@@ -313,24 +335,58 @@ fn put_payload(app: &Path, payload: &Payload, old: Option<&Manifest>, list: &mut
     fix_vise_ini(app, list, stamp, done)
 }
 
+/// Whether the loader that is there stays as it is: any whole one that is not the wanted bundle.
+/// It is newer, or the runner's own, or the person's choice.
+pub fn loader_that_stays(app: &Path) -> Option<Done> {
+    let version = loader::version_in(app, &mut HashCache::default());
+    if !has_loader(app) || version.as_deref() == Some(loader::VERSION) {
+        return None;
+    }
+    let version = version.map(|version| format!(" {version}")).unwrap_or_default();
+    Some(Done { lines: vec![format!("A VISE loader{version} is here already and was left as it is.")] })
+}
+
+/// The files of the bundle this folder gets: from where in the bundle, and to where.
+fn loader_files(app: &Path, old: Option<&Manifest>, done: &mut Done) -> Vec<(&'static str, &'static str)> {
+    let runner = runners::engine_in(app).map(|engine| engine.kind);
+    let mut files = loader::FILES.to_vec();
+    if runner == Some(Runner::LarpMoreBetter) {
+        files.push((loader::LIST, loader::LIST));
+    }
+    // victory-bogdy's launcher puts a ViceHook of its own there, for its own menu.
+    let theirs = app.join("ViceHook.dll").is_file() && old.and_then(|list| list.entry("ViceHook.dll")).is_none();
+    if runner == Some(Runner::VictoryBogdy) && theirs {
+        files.retain(|(_, to)| *to != "ViceHook.dll");
+        done.lines.push("ViceHook.dll is victory-bogdy's own and was left as it is.".into());
+    }
+    files
+}
+
 /// Unpacks the loader out of its bundle into the game folder, once the bundle's hash is right.
+/// A whole loader of another version stays, and nothing is written over parts of one.
 pub fn add_loader(app: &Path, bundle: &[u8], wanted_sha256: &str, running: bool, stamp: &Stamp) -> Result<Done, Fail> {
     if !has_game(app) {
-        return Err(Fail::NoGame);
+        return Err(no_game(app));
     }
     if running {
         return Err(Fail::Running);
     }
+    if let Some(done) = loader_that_stays(app) {
+        return Ok(done);
+    }
+    if let Some(what) = loader::in_the_way(app, &mut HashCache::default()) {
+        return Err(Fail::OtherLoader(what));
+    }
     loader::checked(bundle, wanted_sha256).map_err(Fail::Download)?;
     // Everything is read out before anything is written: a damaged archive changes nothing.
     let archive = Archive::open(bundle).map_err(Fail::Download)?;
+    let old = read_list(app)?;
+    let mut done = Done::default();
     let mut files = Vec::new();
-    for (from, to) in loader::FILES {
+    for (from, to) in loader_files(app, old.as_ref(), &mut done) {
         files.push((to, archive.read(&format!("{}/{from}", loader::BUNDLE)).map_err(Fail::Download)?));
     }
-    let old = read_list(app)?;
     let mut list = old.clone().unwrap_or_else(|| Manifest::new(app));
-    let mut done = Done::default();
     let how = How { restore: true, adopt: false };
     let mut outcome = Ok(());
     for (name, bytes) in &files {
@@ -353,7 +409,7 @@ pub fn add_loader(app: &Path, bundle: &[u8], wanted_sha256: &str, running: bool,
 /// Takes the mod out. `purge`: also the person's settings, login and covers.
 pub fn remove(app: &Path, purge: bool, running: bool) -> Result<Done, Fail> {
     if !has_game(app) {
-        return Err(Fail::NoGame);
+        return Err(no_game(app));
     }
     if running {
         return Err(Fail::Running);
@@ -362,6 +418,7 @@ pub fn remove(app: &Path, purge: bool, running: bool) -> Result<Done, Fail> {
     let listed = old.as_ref().map(|list| list.files.clone()).unwrap_or_else(|| unpacked(app));
     let mut done = Done::default();
     let keep_loader = other_plugins(app, &listed);
+    let replaced = loader_replaced(app, &listed);
     let mut left = Vec::new();
     let mut removed = 0;
     for entry in &listed {
@@ -372,9 +429,13 @@ pub fn remove(app: &Path, purge: bool, running: bool) -> Result<Done, Fail> {
         match kind(&entry.path) {
             Kind::Settings => {}
             Kind::Mod => removed += delete(&path)? as usize,
+            Kind::Other if replaced => {}
             Kind::Other if keep_loader => left.push(entry.clone()),
             Kind::Other => removed += take_out(app, entry, &path, &mut done)? as usize,
         }
+    }
+    if replaced {
+        done.lines.push("The VISE loader was replaced since by another one and was left in place, with everything it uses.".into());
     }
     if let Some(change) = old.as_ref().and_then(|list| list.vise_ini.as_ref()) {
         undo_vise_ini(app, change, &mut done)?;
@@ -422,9 +483,22 @@ fn finish_removal(app: &Path, old: Option<&Manifest>, left: Vec<Entry>, done: &m
     Ok(())
 }
 
+/// Whether somebody put another loader in the place of the one our tools placed (a launcher's own
+/// update does that). Its profiles have the same bytes as ours, so going by each file's hash
+/// would take them from under it.
+fn loader_replaced(app: &Path, listed: &[Entry]) -> bool {
+    let changed = |entry: &Entry| hash::file_sha256(&app.join(&entry.path)).is_ok_and(|there| !entry.sha256.is_empty() && there != entry.sha256);
+    listed.iter().any(|entry| LOADER_FILES.iter().any(|name| same(name, &entry.path)) && changed(entry))
+}
+
 /// Removes a file our tools placed and puts back what it replaced. A file that was changed
 /// since is no longer the one we placed and stays. Says whether it was removed.
 fn take_out(app: &Path, entry: &Entry, path: &Path, done: &mut Done) -> Result<bool, Fail> {
+    // A launcher that switches mods off renames the loader's first file.
+    let off = PathBuf::from(format!("{}.off", path.display()));
+    if !path.is_file() && !entry.sha256.is_empty() && hash::file_sha256(&off).is_ok_and(|there| there == entry.sha256) {
+        return delete(&off);
+    }
     if path.is_file() {
         let there = hash::file_sha256(path).map_err(|error| told("read", path, error))?;
         if !entry.sha256.is_empty() && there != entry.sha256 {
@@ -481,6 +555,15 @@ fn other_plugins(app: &Path, listed: &[Entry]) -> bool {
     })
 }
 
+/// Whether there are mods that may draw through ViceHook. VISE's own have other ways to draw.
+fn drawing_plugins(app: &Path) -> bool {
+    let Ok(entries) = fs::read_dir(app.join("plugins")) else { return false };
+    entries.flatten().any(|entry| {
+        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        name.ends_with(".asi") && !name.starts_with("vise-") && !same(&format!("plugins/{name}"), PLUGIN)
+    })
+}
+
 /// Deletes a file if it is there. Says whether it was.
 fn delete(path: &Path) -> Result<bool, Fail> {
     if !path.is_file() {
@@ -505,7 +588,7 @@ fn prune(folder: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{stamp, with_payload, Folder, TEXTS};
+    use crate::testing::{stamp, with_payload, Folder, LAYOUTS, TEXTS};
     use crate::zip;
 
     fn install_version(folder: &Folder, version: &str, accepted: bool, second: u16) -> Result<Done, Fail> {
@@ -518,6 +601,7 @@ mod tests {
         let bodies: Vec<Vec<u8>> = loader::FILES.iter().map(|(from, _)| format!("bundle file {from} ").repeat(40).into_bytes()).collect();
         let mut files: Vec<(&str, &[u8])> = names.iter().map(String::as_str).zip(bodies.iter().map(Vec::as_slice)).collect();
         files.push(("VISE-Runner-Bundle-0.9.5-windows-x64/plugins/vise-menu.asi", b"not wanted"));
+        files.push(("VISE-Runner-Bundle-0.9.5-windows-x64/vise-bundle.json", br#"{"version": "0.9.5"}"#));
         let packed = zip::pack(&files, true);
         let sha256 = hash::sha256_hex(&packed);
         (packed, sha256)
@@ -843,6 +927,110 @@ mod tests {
         assert_eq!(inside(&app, "plugins/../../x"), None);
         assert_eq!(inside(&app, "/x"), None);
         assert_eq!(inside(&app, "plugins\\a.asi"), Some(app.join("plugins").join("a.asi")));
+    }
+
+    /// Loader, first install, update and removal beside the engine of every runner.
+    #[test]
+    fn every_layout_gets_the_loader_and_the_mod_and_is_the_same_afterwards() {
+        for layout in LAYOUTS {
+            let root = Folder::layout("layouts", &layout);
+            let before = root.snapshot();
+            let app = root.path(layout.engine);
+            let there = |name: &str| app.join(name).is_file();
+            let (packed, sha256) = bundle();
+            add_loader(&app, &packed, &sha256, false, &stamp(0)).expect("unpacks");
+            assert!(has_loader(&app), "{}", layout.name);
+            assert_eq!(there(loader::LIST), layout.name == "larp-more-better", "{}", layout.name);
+            for (version, second) in [("1.0.0", 1), ("1.1.0", 2)] {
+                with_payload(version, |payload| install(&app, payload, true, false, &stamp(second))).expect("installs");
+                assert_eq!(fs::read_to_string(app.join(PLUGIN)).ok(), Some(format!("the plugin, version {version}")));
+            }
+            // Nothing lands outside the engine's folder.
+            for name in root.snapshot().keys().filter(|name| !before.contains_key(*name)) {
+                assert!(name.starts_with(layout.engine), "{name}");
+            }
+            remove(&app, false, false).expect("removes");
+            assert_eq!(root.snapshot(), before, "{}", layout.name);
+        }
+    }
+
+    #[test]
+    fn the_hook_victory_bogdy_brings_stays() {
+        let root = Folder::new("bogdy-hook");
+        root.put("victory-amd.exe", b"engine");
+        root.put("ViceHook.dll", b"their hook");
+        let (packed, sha256) = bundle();
+        let done = add_loader(root.root(), &packed, &sha256, false, &stamp(0)).expect("unpacks");
+        assert!(done.lines.iter().any(|line| line.contains("victory-bogdy's own")));
+        assert_eq!(root.text("ViceHook.dll"), "their hook");
+        // Elsewhere the loader brings its own and the old one is kept aside.
+        let other = Folder::game("vodka-hook");
+        other.put("ViceHook.dll", b"some hook");
+        add_loader(other.root(), &packed, &sha256, false, &stamp(0)).expect("unpacks");
+        assert_ne!(other.text("ViceHook.dll"), "some hook");
+    }
+
+    #[test]
+    fn a_loader_of_another_version_is_not_touched() {
+        let folder = Folder::with_loader("newer-loader");
+        folder.put(loader::LIST, br#"{"version": "0.9.10"}"#);
+        let (packed, sha256) = bundle();
+        let before = folder.snapshot();
+        let done = add_loader(folder.root(), &packed, &sha256, false, &stamp(0)).expect("nothing to do");
+        assert_eq!(done.lines, ["A VISE loader 0.9.10 is here already and was left as it is."]);
+        assert_eq!(folder.snapshot(), before);
+        install_version(&folder, "1.0.0", true, 1).expect("installs beside it");
+        assert_eq!(folder.text("vise_core.dll"), "their core");
+        remove(folder.root(), false, false).expect("removes");
+        assert_eq!(folder.snapshot(), before);
+        fs::remove_file(folder.path("xinput1_4.dll")).expect("deletes");
+        let before = folder.snapshot();
+        let tried = add_loader(folder.root(), &packed, &sha256, false, &stamp(2));
+        assert_eq!(tried.err(), Some(Fail::OtherLoader(InTheWay::Part(Some("0.9.10".into())))));
+        assert_eq!(folder.snapshot(), before);
+    }
+
+    /// A launcher's own update of the loader keeps files whose bytes did not change. They must not go
+    /// with the mod.
+    #[test]
+    fn a_loader_replaced_since_the_install_stays_whole() {
+        let folder = Folder::game("loader-updated");
+        let (packed, sha256) = bundle();
+        add_loader(folder.root(), &packed, &sha256, false, &stamp(0)).expect("unpacks");
+        install_version(&folder, "1.0.0", true, 1).expect("installs");
+        for name in LOADER_FILES {
+            folder.put(name, b"a newer one");
+        }
+        let done = remove(folder.root(), false, false).expect("removes");
+        assert!(done.lines.iter().any(|line| line.contains("replaced since")));
+        assert!(!folder.has(PLUGIN) && !folder.has(MANIFEST));
+        for (_, to) in loader::FILES {
+            assert!(folder.has(to), "{to}");
+        }
+    }
+
+    #[test]
+    fn a_loader_that_was_switched_off_since_is_removed_too() {
+        let folder = Folder::game("loader-off");
+        let before = folder.snapshot();
+        let (packed, sha256) = bundle();
+        add_loader(folder.root(), &packed, &sha256, false, &stamp(0)).expect("unpacks");
+        install_version(&folder, "1.0.0", true, 1).expect("installs");
+        fs::rename(folder.path("xinput1_4.dll"), folder.path("xinput1_4.dll.off")).expect("renames");
+        remove(folder.root(), false, false).expect("removes");
+        assert_eq!(folder.snapshot(), before);
+    }
+
+    #[test]
+    fn mods_that_draw_through_the_overlay_are_named_when_it_goes_off() {
+        let folder = Folder::with_loader("overlay");
+        folder.put("plugins/vise-menu.asi", b"draws its own way");
+        let told = |done: Done| done.lines.iter().any(|line| line.contains("stay hidden"));
+        assert!(!told(install_version(&folder, "1.0.0", true, 0).expect("installs")));
+        remove(folder.root(), false, false).expect("removes");
+        folder.put("plugins/kerosene.asi", b"draws through it");
+        assert!(told(install_version(&folder, "1.0.0", true, 1).expect("installs")));
+        assert!(!told(install_version(&folder, "1.1.0", true, 2).expect("already off")));
     }
 
     #[test]

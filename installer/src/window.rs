@@ -9,13 +9,14 @@ use crate::{
     names::TITLE,
     payload::Payload,
     picker,
+    runners,
     ui::{self, Frame, Id, Page, Painter, Tone, View},
     win::{self, from_wide, wide},
 };
 use std::{
     cell::RefCell,
     ffi::c_void,
-    path::{Path, PathBuf},
+    path::PathBuf,
     ptr::{null, null_mut},
     sync::{Arc, Mutex},
 };
@@ -103,13 +104,27 @@ impl App {
     fn new(window: HWND, named: Option<PathBuf>) -> App {
         let payload = Payload::embedded();
         let inside = Inside::of(&payload);
-        let folder = named.or_else(find::game_folder);
         let mut hashes = HashCache::default();
-        let state = State::look(folder.as_deref(), find::game_running(), inside.as_ref(), &mut hashes);
-        App { window, painter: None, view: View::new(state, &payload), frame: Frame::default(), hashes, inside, folder, grabbed: None, tracking: false, fetched: Arc::default() }
+        let state = State::look(None, false, inside.as_ref(), &mut hashes);
+        let mut app =
+            App { window, painter: None, view: View::new(state, &payload), frame: Frame::default(), hashes, inside, folder: None, grabbed: None, tracking: false, fetched: Arc::default() };
+        match named {
+            Some(folder) => app.choose(folder),
+            None => app.offer(find::engines()),
+        }
+        app
+    }
+
+    /// Whether the engine in the chosen folder runs right now.
+    fn running(&self) -> bool {
+        self.folder.as_deref().is_some_and(find::engine_running)
     }
 
     fn repaint(&self) {
+        // Without a window (in the tests) the call would redraw the whole screen.
+        if self.window.is_null() {
+            return;
+        }
         // SAFETY: the window is alive as long as this data is.
         unsafe { InvalidateRect(self.window, null(), 0) };
     }
@@ -120,7 +135,8 @@ impl App {
 
     /// Looks at the game folder again. Says whether anything changed.
     fn look(&mut self) -> bool {
-        let state = State::look(self.folder.as_deref(), find::game_running(), self.inside.as_ref(), &mut self.hashes);
+        let running = self.running();
+        let state = State::look(self.folder.as_deref(), running, self.inside.as_ref(), &mut self.hashes);
         let changed = state != self.view.state;
         self.view.state = state;
         changed
@@ -317,7 +333,7 @@ impl App {
         match self.view.page {
             Page::Main => Some(Id::Main),
             Page::Disclaimer => Some(Id::Confirm),
-            Page::Remove => None,
+            Page::Remove | Page::Choose => None,
         }
     }
 
@@ -350,6 +366,12 @@ impl App {
         }
         match id {
             Id::Browse => return Then::Browse,
+            Id::Others => self.open(Page::Choose),
+            Id::Pick(index) => {
+                self.folder = self.view.choices.get(index).map(|found| found.folder.clone());
+                self.open(Page::Main);
+                self.look();
+            }
             Id::Check => {
                 self.look();
                 let tone = if self.view.state.ready() { Tone::Good } else { Tone::Plain };
@@ -375,13 +397,13 @@ impl App {
 
     fn install(&mut self, accepted: bool) {
         let Some(folder) = self.folder.clone() else { return };
-        let outcome = install::install(&folder, &Payload::embedded(), accepted, find::game_running(), &win::now());
+        let outcome = install::install(&folder, &Payload::embedded(), accepted, self.running(), &win::now());
         self.finish(outcome, true);
     }
 
     fn remove(&mut self) {
         let Some(folder) = self.folder.clone() else { return };
-        let outcome = install::remove(&folder, self.view.purge, find::game_running());
+        let outcome = install::remove(&folder, self.view.purge, self.running());
         self.finish(outcome, false);
     }
 
@@ -404,7 +426,7 @@ impl App {
 
     /// Starts the download of the loader on a thread of its own, so that the window stays alive.
     fn fetch(&mut self) {
-        if let Some(fail) = self.view.state.blocker().filter(|fail| matches!(fail, Fail::NoGame | Fail::Running)) {
+        if let Some(fail) = self.view.state.blocker().filter(|fail| matches!(fail, Fail::NoGame | Fail::ViceMods | Fail::Running | Fail::OtherLoader(_))) {
             self.say(Tone::Bad, fail.sentence());
             return;
         }
@@ -442,18 +464,39 @@ impl App {
         self.view.busy = None;
         let fetched = self.fetched.lock().ok().and_then(|mut slot| slot.take());
         let outcome = match (fetched, self.folder.clone()) {
-            (Some(Ok(bundle)), Some(folder)) => install::add_loader(&folder, &bundle, loader::SHA256, find::game_running(), &win::now()),
+            (Some(Ok(bundle)), Some(folder)) => install::add_loader(&folder, &bundle, loader::SHA256, self.running(), &win::now()),
             (Some(Err(words)), _) => Err(Fail::Download(words)),
             _ => return,
         };
         self.finish(outcome, true);
     }
 
-    /// A folder was picked or dropped. The folder above the game folder will do as well.
+    /// A folder was named, picked or dropped: the engine in it or near it is taken. Of several the
+    /// person chooses. Without one the folder stays, so that the page can say what is missing.
     fn choose(&mut self, picked: PathBuf) {
-        let folder = [picked.clone(), picked.join("app")].into_iter().find(|folder| install::has_game(folder)).unwrap_or(picked);
-        self.folder = Some(folder);
-        self.view.message = None;
+        let search = runners::search(&picked, runners::local_app_data().as_deref());
+        if search.found.is_empty() {
+            self.view.choices.clear();
+            self.folder = Some(picked);
+            self.open(Page::Main);
+            self.look();
+            if search.cut {
+                self.say(Tone::Plain, "There are too many folders in this one to look through them all. Choose the folder of the program you start the game with.".into());
+            }
+            self.repaint();
+        } else {
+            self.offer(search.found);
+        }
+    }
+
+    /// Takes the one engine that was found, or shows them all to choose from.
+    fn offer(&mut self, found: Vec<runners::Found>) {
+        self.folder = match &found[..] {
+            [one] => Some(one.folder.clone()),
+            _ => None,
+        };
+        self.open(if found.len() > 1 { Page::Choose } else { Page::Main });
+        self.view.choices = found;
         self.look();
         self.repaint();
     }
@@ -470,11 +513,7 @@ impl App {
         if path.as_os_str().is_empty() || self.view.busy.is_some() {
             return;
         }
-        let folder = if path.is_file() { path.parent().map(Path::to_path_buf).unwrap_or(path) } else { path };
-        if self.view.page != Page::Main {
-            self.open(Page::Main);
-        }
-        self.choose(folder);
+        self.choose(path);
     }
 }
 
@@ -515,7 +554,7 @@ unsafe fn dress(window: HWND) {
 }
 
 fn browse(window: HWND) {
-    if let Some(picked) = picker::folder(window, "Choose the folder that has vodka.exe") {
+    if let Some(picked) = picker::folder(window, "Choose the folder of the program you start the game with") {
         with_app(|app| app.choose(picked));
     }
 }
@@ -572,4 +611,60 @@ pub fn run(folder: Option<PathBuf>) -> i32 {
         APP.with(|cell| cell.borrow_mut().take());
     }
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::Folder;
+
+    /// Draws the page as WM_PAINT does, so that there is something to press.
+    fn drawn(app: &mut App) {
+        let mut painter = Painter::new(ui::WIDTH as i32, ui::HEIGHT as i32, 1.0).expect("a picture");
+        app.frame = ui::draw(&mut painter, &app.view);
+        assert!(!app.frame.cut_off);
+    }
+
+    /// Presses the middle of a button, as the mouse does.
+    fn press(app: &mut App, id: Id) {
+        drawn(app);
+        let area = app.frame.hits.iter().find(|hit| hit.id == id && hit.enabled).map(|hit| hit.area).expect("it can be pressed");
+        let point = (area.x + area.w / 2.0, area.y + area.h / 2.0);
+        assert_eq!(app.under(point), Some(id));
+        app.press(id);
+    }
+
+    #[test]
+    fn of_several_the_person_chooses_and_can_choose_again() {
+        let root = Folder::new("window-several");
+        root.put("a/bin/clancy.exe", b"engine");
+        root.put("b/tequila.exe", b"engine");
+        let mut app = App::new(null_mut(), Some(root.root().to_path_buf()));
+        assert!(app.view.page == Page::Choose && app.folder.is_none());
+        press(&mut app, Id::Pick(0));
+        assert_eq!(app.folder, Some(root.path("a").join("bin")));
+        assert_eq!(app.view.page, Page::Main);
+        assert_eq!(app.view.state.checks()[0].text, "Clancy is in this folder (clancy.exe).");
+        press(&mut app, Id::Others);
+        press(&mut app, Id::Pick(1));
+        assert_eq!(app.folder, Some(root.path("b")));
+        // Back without a choice keeps what was chosen.
+        press(&mut app, Id::Others);
+        press(&mut app, Id::Back);
+        assert_eq!(app.folder, Some(root.path("b")));
+    }
+
+    #[test]
+    fn one_near_the_shown_folder_is_taken_at_once() {
+        let root = Folder::new("window-one");
+        root.put("Larp/bin/larp.exe", b"engine");
+        root.put("empty/readme.txt", b"nothing");
+        let mut app = App::new(null_mut(), Some(root.path("Larp")));
+        assert_eq!((app.view.page, app.folder.clone()), (Page::Main, Some(root.path("Larp").join("bin"))));
+        app.choose(root.path("Larp/bin/larp.exe"));
+        assert!(app.view.state.game() && app.view.choices.len() == 1);
+        app.choose(root.path("empty"));
+        assert!(!app.view.state.game() && app.view.choices.is_empty());
+        assert_eq!(app.folder, Some(root.path("empty")));
+    }
 }

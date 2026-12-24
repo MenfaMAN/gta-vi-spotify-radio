@@ -17,8 +17,9 @@ use crate::devices::{self, Device};
 use crate::library::Library;
 use crate::modes::{self, Modes, Repeat};
 use crate::queue;
+use crate::queued::{Added, Listed};
 use crate::soloist::Soloist;
-use crate::webapi::{Api, Entry};
+use crate::webapi::{self, Api, Entry};
 
 const TICK: Duration = Duration::from_millis(60);
 /// While the panel is up: how often Spotify is asked how the player stands, what is queued, and (while
@@ -26,6 +27,8 @@ const TICK: Duration = Duration::from_millis(60);
 /// nothing.
 const PLAYER_EVERY: Duration = Duration::from_secs(3);
 const QUEUE_EVERY: Duration = Duration::from_secs(6);
+/// With the panel put away and the station heard: often enough to tell of a song queued on the phone.
+const QUEUE_HEARD_EVERY: Duration = Duration::from_secs(15);
 const DEVICES_EVERY: Duration = Duration::from_secs(4);
 const APP_EVERY: Duration = Duration::from_millis(700);
 /// After a command Spotify is read again until it says what was asked for, this often at most.
@@ -103,6 +106,11 @@ struct Inner {
     look: bool,
     /// The last thing that went wrong, so that it is written to the log once.
     failed: String,
+    /// The station is heard, and only Spotify's list can tell of a song queued elsewhere.
+    listening: bool,
+    listed: Listed,
+    /// Asked too often, Spotify is left alone until then.
+    busy_until: Option<Instant>,
 }
 
 pub struct Remote {
@@ -171,6 +179,7 @@ impl Remote {
         if inner.way != way {
             // What the other way said is not this one's.
             change(&mut inner, |view| view.modes = None);
+            inner.listed.restart();
         }
         (inner.way, inner.shown, inner.on_devices) = (way, shown, on_devices);
         if inner.uri != uri {
@@ -188,6 +197,19 @@ impl Remote {
         if said != inner.view.modes {
             change(&mut inner, |view| view.modes = said);
         }
+    }
+
+    /// Every frame: whether the listener hears the station and the queue is to be looked at now and then for
+    /// what was put into it elsewhere. The own player tells that by itself, without anything being asked.
+    pub fn listen(&self, heard: bool) {
+        let told = self.own_tells();
+        self.inner().listening = heard && !told;
+    }
+
+    /// The own player is the one that plays, and says what is queued.
+    fn own_tells(&self) -> bool {
+        let own_way = matches!(self.inner().way, Way::Own | Way::Api);
+        own_way && self.own.as_ref().is_some_and(|own| own.tells_the_queue())
     }
 
     /// The listener wants shuffle the other way round. Gives what to tell them at once; None when
@@ -291,7 +313,7 @@ impl Remote {
             Some(_) => Needs::Nothing,
         };
         let api = api.filter(|_| needs == Needs::Nothing);
-        let (job, way, shown, on_devices, look, ours) = {
+        let (job, way, shown, on_devices, look, ours, listening, busy) = {
             let mut inner = self.inner();
             if inner.way == Way::Demo {
                 return;
@@ -299,13 +321,13 @@ impl Remote {
             if inner.view.needs != needs {
                 change(&mut inner, |view| view.needs = needs);
             }
-            (inner.jobs.pop_front(), inner.way, inner.shown, inner.on_devices, std::mem::take(&mut inner.look), inner.ours.clone())
+            (inner.jobs.pop_front(), inner.way, inner.shown, inner.on_devices, std::mem::take(&mut inner.look), inner.ours.clone(), inner.listening, inner.busy_until.is_some_and(|until| Instant::now() < until))
         };
         if let Some(job) = job {
             self.carry_out(job, way, api.as_deref(), app, &ours);
             *asked = Asked::default();
         }
-        if !shown {
+        if !shown && !listening {
             return;
         }
         if look {
@@ -319,19 +341,19 @@ impl Remote {
             due
         };
         match way {
-            Way::Api if due(&mut asked.player, PLAYER_EVERY) => {
+            Way::Api if shown && !busy && due(&mut asked.player, PLAYER_EVERY) => {
                 if let Some(api) = &api {
                     self.read_player(api, &ours);
                 }
             }
-            Way::App if due(&mut asked.app, APP_EVERY) => drop(self.read_app(app)),
+            Way::App if due(&mut asked.app, if shown { APP_EVERY } else { QUEUE_HEARD_EVERY }) => drop(self.read_app(app)),
             _ => {}
         }
-        if let Some(api) = &api {
-            if due(&mut asked.queue, QUEUE_EVERY) {
+        if let Some(api) = api.as_ref().filter(|_| !busy) {
+            if due(&mut asked.queue, if shown { QUEUE_EVERY } else { QUEUE_HEARD_EVERY }) {
                 self.read_queue(api);
             }
-            if on_devices && due(&mut asked.devices, DEVICES_EVERY) {
+            if shown && on_devices && due(&mut asked.devices, DEVICES_EVERY) {
                 self.read_devices(api, &ours);
             }
         }
@@ -365,6 +387,7 @@ impl Remote {
         match api.player("GET", "/me/player/queue", None) {
             Ok(answer) => {
                 let next = queue::of_answer(&answer);
+                self.look_for_added(answer["currently_playing"]["uri"].as_str().unwrap_or_default(), &next);
                 change(&mut self.inner(), |view| (view.queue, view.queue_known) = (next.clone(), true));
                 next
             }
@@ -373,6 +396,33 @@ impl Remote {
                 Vec::new()
             }
         }
+    }
+
+    /// Spotify's list was read: a song in it that somebody queued elsewhere is told.
+    fn look_for_added(&self, playing: &str, next: &[Entry]) {
+        if self.own_tells() {
+            return;
+        }
+        let own = self.own.as_ref().and_then(|own| own.modes());
+        let mut inner = self.inner();
+        let modes = if inner.way == Way::App { inner.view.modes } else { own.or(inner.view.modes) };
+        let added: Option<Added> = inner.listed.read(playing, next, modes.map(|modes| modes.shuffle));
+        if let Some(added) = added.filter(|_| inner.listening || inner.shown) {
+            (self.log)(&format!("Spotify: queue: Spotify's list has a song put in: {} (next: {}, more with it: {})", added.title, added.next, added.more));
+            inner.news.push_back(added.told());
+        }
+    }
+
+    /// The listener queues `uri` here (`refused`: Spotify did not take it): no news from elsewhere.
+    fn queued_here(&self, uri: &str, refused: bool) {
+        if self.own_tells() {
+            if let Some(own) = &self.own {
+                own.queued_here(uri, refused);
+            }
+            return;
+        }
+        let mut inner = self.inner();
+        if refused { inner.listed.ours.forget(uri) } else { inner.listed.ours.expect(uri) }
     }
 
     fn read_devices(&self, api: &Api, ours: &str) -> Vec<Device> {
@@ -395,13 +445,20 @@ impl Remote {
             (Job::Shuffle(_) | Job::Repeat(_), Way::App, _) => self.set_in_app(&job, app),
             (Job::Shuffle(_) | Job::Repeat(_), Way::Own, _) => self.set_by_own(&job),
             (Job::Shuffle(_) | Job::Repeat(_), _, Some(api)) => self.set_by_api(&job, api, ours),
-            (Job::Queue(entry), _, Some(api)) => match api.player("POST", &format!("/me/player/queue?uri={}", percent(&entry.uri)), None) {
+            (Job::Queue(entry), _, Some(api)) => match {
+                // Expected from now on: the player may show it before Spotify has answered.
+                self.queued_here(&entry.uri, false);
+                api.player("POST", &format!("/me/player/queue?uri={}", percent(&entry.uri)), None)
+            } {
                 Ok(_) => {
                     let seen = settle(SETTLE_TRIES, SETTLE_EVERY, || self.read_queue(api).iter().any(|next| next.uri == entry.uri));
                     (self.log)(&format!("Spotify: queue: Spotify took {}; it is {} the next it lists", entry.title, if seen { "among" } else { "not among" }));
                     format!("Added to the queue: {}", entry_title(entry))
                 }
-                Err(error) => self.refused("queue", &error),
+                Err(error) => {
+                    self.queued_here(&entry.uri, true);
+                    self.refused("queue", &error)
+                }
             },
             (Job::Move(device), _, Some(api)) => {
                 // Sent away, the car's own player must not take it straight back (it does whenever the
@@ -518,6 +575,9 @@ impl Remote {
     fn failed(&self, what: &str, error: &str) {
         let line = format!("Spotify: {what} could not be read: {error}");
         let mut inner = self.inner();
+        if let Some(wait) = webapi::left_alone_for(error) {
+            inner.busy_until = Some(Instant::now() + wait);
+        }
         if inner.failed != line {
             (self.log)(&line);
             inner.failed = line;
@@ -714,6 +774,31 @@ mod tests {
         // Without the library's login nothing is queued and no device is moved to.
         assert_eq!(remote.add(&song(1)), Some("The queue needs your library: connect it in Settings".to_string()));
         assert_eq!(remote.move_to(0), None);
+    }
+
+    #[test]
+    fn a_song_queued_elsewhere_is_told_while_the_station_is_heard_and_one_queued_here_is_not() {
+        let remote = Remote::new(Arc::new(Library::with(&[])), None, |_| {});
+        remote.frame(Way::App, false, false, "", "the car", None);
+        let list = |numbers: &[u32]| numbers.iter().map(|number| song(*number)).collect::<Vec<_>>();
+        remote.look_for_added("spotify:track:1", &list(&[2, 3, 4]));
+        // Nobody hears the station: noted, not told.
+        remote.look_for_added("spotify:track:1", &list(&[8, 2, 3, 4]));
+        assert_eq!(remote.take_news(), None);
+        remote.listen(true);
+        remote.look_for_added("spotify:track:1", &list(&[8, 9, 2, 3, 4]));
+        assert_eq!(remote.take_news(), Some("Added to the queue: Song 9".to_string()));
+        remote.queued_here("spotify:track:7", false);
+        remote.look_for_added("spotify:track:1", &list(&[8, 9, 7, 2, 3, 4]));
+        assert_eq!(remote.take_news(), None);
+        // Another player's list is not held against this one's.
+        remote.frame(Way::Api, false, false, "", "the car", None);
+        remote.look_for_added("spotify:track:1", &list(&[5, 8, 9, 7, 2, 3, 4]));
+        assert_eq!(remote.take_news(), None);
+        // Asked too often: the time Spotify names is waited out.
+        remote.failed("the queue", "429 API rate limit exceeded (again after 40 s)");
+        let until = remote.inner().busy_until;
+        assert!(until.is_some_and(|until| until > Instant::now() + Duration::from_secs(35)));
     }
 
     #[test]

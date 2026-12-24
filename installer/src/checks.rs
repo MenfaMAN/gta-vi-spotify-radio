@@ -3,10 +3,12 @@
 use crate::{
     hash::HashCache,
     ini,
-    install::{self, Fail},
-    loader, manifest,
+    install::Fail,
+    loader::{self, InTheWay},
+    manifest,
     names::*,
     payload::Payload,
+    runners::{self, Engine},
 };
 use std::{
     cmp::Ordering,
@@ -62,13 +64,22 @@ pub enum IniState {
 pub struct Loader {
     /// Which of its two files are not there.
     pub missing: Vec<&'static str>,
-    /// The bundle it is from, when this program knows it.
-    pub version: Option<&'static str>,
+    /// The bundle it is from, when its core is known or a list beside it says so.
+    pub version: Option<String>,
+    /// It is not whole, and what is there belongs to another loader.
+    pub in_the_way: Option<InTheWay>,
+    /// There is none here, and Vice Mods VI keeps one of its own in the game's files (its version).
+    pub vice_mods: Option<String>,
 }
 
 impl Loader {
     pub fn present(&self) -> bool {
         self.missing.is_empty()
+    }
+
+    /// Whether the wanted loader may be fetched into this folder.
+    pub fn can_fetch(&self) -> bool {
+        !self.present() && self.in_the_way.is_none()
     }
 }
 
@@ -99,7 +110,11 @@ impl Inside {
 #[derive(Clone, Debug, PartialEq)]
 pub struct State {
     pub folder: Option<PathBuf>,
-    pub game: bool,
+    /// The program the game runs in, when the folder has one.
+    pub engine: Option<Engine>,
+    /// The folder has none because it is one Vice Mods VI looks after.
+    pub vice_mods: bool,
+    /// That program runs right now, from this folder.
     pub running: bool,
     pub loader: Loader,
     pub ini: IniState,
@@ -125,10 +140,12 @@ fn version_in_install_txt(app: &Path) -> Option<String> {
     word.chars().next().filter(char::is_ascii_digit).map(|_| word.to_string())
 }
 
-fn look_at_loader(app: &Path, hashes: &mut HashCache) -> Loader {
+fn look_at_loader(app: &Path, engine: Engine, hashes: &mut HashCache) -> Loader {
     let missing: Vec<&'static str> = LOADER_FILES.into_iter().filter(|name| !app.join(name).is_file()).collect();
-    let version = if missing.is_empty() { hashes.of(&app.join("vise_core.dll")).and_then(|hash| loader::version_of_core(&hash)) } else { None };
-    Loader { missing, version }
+    if missing.is_empty() {
+        return Loader { version: loader::version_in(app, hashes), ..Loader::default() };
+    }
+    Loader { missing, version: None, in_the_way: loader::in_the_way(app, hashes), vice_mods: runners::vice_mods_loader(app, engine) }
 }
 
 fn look_at_ini(app: &Path) -> IniState {
@@ -140,22 +157,24 @@ fn look_at_ini(app: &Path) -> IniState {
 }
 
 impl State {
-    /// Looks at the folder. `running`: whether the game runs right now.
+    /// Looks at the folder. `running`: whether its engine runs right now.
     pub fn look(folder: Option<&Path>, running: bool, inside: Option<&Inside>, hashes: &mut HashCache) -> State {
         let mut state = State {
             folder: folder.map(Path::to_path_buf),
-            game: false,
+            engine: None,
+            vice_mods: folder.is_some_and(runners::is_vice_mods),
             running,
-            loader: Loader { missing: LOADER_FILES.to_vec(), version: None },
+            loader: Loader { missing: LOADER_FILES.to_vec(), ..Loader::default() },
             ini: IniState::Missing,
             installed: None,
             accepted: false,
             listed: false,
             inside: inside.cloned(),
         };
-        let Some(app) = folder.filter(|app| install::has_game(app)) else { return state };
-        state.game = true;
-        state.loader = look_at_loader(app, hashes);
+        let Some((app, engine)) = folder.and_then(|app| Some((app, runners::engine_in(app)?))) else { return state };
+        state.engine = Some(engine);
+        state.vice_mods = false;
+        state.loader = look_at_loader(app, engine, hashes);
         state.ini = look_at_ini(app);
         let list = manifest::read(app).ok().flatten();
         state.accepted = list.as_ref().is_some_and(|list| list.accepted);
@@ -171,6 +190,10 @@ impl State {
             });
         }
         state
+    }
+
+    pub fn game(&self) -> bool {
+        self.engine.is_some()
     }
 
     /// What the main button would do.
@@ -189,14 +212,14 @@ impl State {
 
     /// What stands in the way of installing, if anything.
     pub fn blocker(&self) -> Option<Fail> {
-        if !self.game {
-            Some(Fail::NoGame)
+        if !self.game() {
+            Some(if self.vice_mods { Fail::ViceMods } else { Fail::NoGame })
         } else if self.inside.is_none() {
             Some(Fail::NoPayload)
         } else if self.running {
             Some(Fail::Running)
         } else if !self.loader.present() {
-            Some(Fail::NoLoader)
+            Some(self.loader.in_the_way.clone().map(Fail::OtherLoader).unwrap_or(Fail::NoLoader))
         } else {
             None
         }
@@ -209,19 +232,19 @@ impl State {
 
     /// Whether there is anything Remove could take out.
     pub fn can_remove(&self) -> bool {
-        self.game && (self.installed.is_some() || self.listed)
+        self.game() && (self.installed.is_some() || self.listed)
     }
 
     /// Whether the mod is in place and nothing stands in the way of playing with it.
     pub fn ready(&self) -> bool {
-        self.game && self.loader.present() && self.ini == IniState::Fine && self.installed.is_some()
+        self.game() && self.loader.present() && self.ini == IniState::Fine && self.installed.is_some()
     }
 
     /// One sentence that says what to do next.
     pub fn next_step(&self) -> String {
         let action = self.action();
         if self.folder.is_none() {
-            return "Choose your game folder: the one that has vodka.exe.".into();
+            return "Choose the folder of the program you start the game with.".into();
         }
         if self.ready() && action == Action::Reinstall {
             let first = if self.running { "In the game" } else { "Start the game" };
@@ -247,34 +270,40 @@ impl State {
     }
 
     fn folder_line(&self) -> Check {
-        match (&self.folder, self.game) {
-            (None, _) => line(Mark::Bad, "No game folder is chosen yet."),
-            (_, false) => line(Mark::Bad, "vodka.exe is not in this folder."),
-            _ => line(Mark::Ok, "vodka.exe is in this folder."),
+        match (&self.folder, &self.engine) {
+            (None, _) => line(Mark::Bad, "No folder is chosen yet."),
+            (_, None) => line(Mark::Bad, &format!("None of these is in this folder or near it: {}.", runners::NAMES)),
+            (_, Some(engine)) => line(Mark::Ok, &format!("{} is in this folder ({}).", engine.name(), engine.exe)),
         }
     }
 
     fn running_line(&self) -> Check {
-        if self.running {
-            line(Mark::Bad, "The game is running. Close it before anything is changed.")
+        if !self.game() {
+            line(Mark::Note, "Whether the game is closed: looked at once the folder is known.")
+        } else if self.running {
+            line(Mark::Bad, "The game is running from this folder. Close it before anything is changed.")
         } else {
             line(Mark::Ok, "The game is closed.")
         }
     }
 
     fn loader_line(&self) -> Check {
-        if !self.game {
-            return line(Mark::Note, "The VISE loader: looked for once the game folder is known.");
+        if !self.game() {
+            return line(Mark::Note, "The VISE loader: looked for once the folder is known.");
         }
-        match (&self.loader.missing[..], self.loader.version) {
-            ([], Some(version)) => line(Mark::Ok, &format!("The VISE loader is here (bundle {version}).")),
-            ([], None) => line(Mark::Note, &format!("The VISE loader is here, in another version than {}, which the mod was tried with.", loader::VERSION)),
-            (missing, _) => line(Mark::Bad, &format!("The VISE loader is missing ({}).", missing.join(", "))),
+        let missing = self.loader.missing.join(", ");
+        match (&self.loader.version, &self.loader.in_the_way, &self.loader.vice_mods) {
+            (Some(version), ..) if version == loader::VERSION => line(Mark::Ok, &format!("The VISE loader is here (bundle {version}).")),
+            (Some(version), ..) => line(Mark::Note, &format!("The VISE loader {version} is here and stays as it is. The mod was tried with {}.", loader::VERSION)),
+            _ if self.loader.present() => line(Mark::Note, &format!("A VISE loader of an unknown version is here and stays as it is. The mod was tried with {}.", loader::VERSION)),
+            (_, Some(_), _) => line(Mark::Bad, &format!("The VISE loader here is not whole ({missing} is missing).")),
+            (_, _, Some(version)) => line(Mark::Bad, &format!("The VISE loader is missing here. Vice Mods VI has its own ({version}), which stays as it is: if you play through that app, add {TITLE} there instead.")),
+            _ => line(Mark::Bad, &format!("The VISE loader is missing ({missing}).")),
         }
     }
 
     fn ini_line(&self) -> Check {
-        if !self.game || !self.loader.present() {
+        if !self.game() || !self.loader.present() {
             return line(Mark::Note, "vise.ini: set when the loader is there.");
         }
         match self.ini {
@@ -319,7 +348,7 @@ fn line(mark: Mark, text: &str) -> Check {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::install::{install, remove};
+    use crate::install::{install, no_game, remove};
     use crate::testing::{stamp, with_payload, Folder};
 
     fn look(folder: &Folder, running: bool, version: Option<&str>) -> State {
@@ -347,11 +376,11 @@ mod tests {
         let mut hashes = HashCache::default();
         let none = State::look(None, false, None, &mut hashes);
         assert_eq!(none.checks().len(), 6);
-        assert_eq!(none.checks()[0].text, "No game folder is chosen yet.");
-        assert!(none.next_step().starts_with("Choose your game folder"));
+        assert_eq!(none.checks()[0].text, "No folder is chosen yet.");
+        assert!(none.next_step().starts_with("Choose the folder of the program you start the game with"));
         let empty = Folder::new("checks-empty");
         let wrong = look(&empty, false, Some("1.0.0"));
-        assert_eq!(wrong.checks()[0], line(Mark::Bad, "vodka.exe is not in this folder."));
+        assert_eq!(wrong.checks()[0], line(Mark::Bad, "None of these is in this folder or near it: vodka.exe, larp.exe, clancy.exe, tequila.exe, victory-amd.exe."));
         assert_eq!(wrong.blocker(), Some(Fail::NoGame));
         assert!(!wrong.can_remove());
     }
@@ -438,13 +467,52 @@ mod tests {
 
     #[test]
     fn the_known_loader_is_named_by_its_bundle() {
-        assert_eq!(look_at_loader(Path::new("Z:/no/such/folder"), &mut HashCache::default()).missing.len(), 2);
         let folder = Folder::with_loader("checks-loader");
         let state = look(&folder, false, Some("1.0.0"));
-        assert!(state.checks()[2].text.contains("another version than 0.9.5"));
-        let known = Loader { missing: Vec::new(), version: Some("0.9.5") };
+        assert!(state.checks()[2].text.starts_with("A VISE loader of an unknown version is here and stays as it is."));
+        folder.put(loader::LIST, br#"{"version": "0.9.10"}"#);
+        let state = look(&folder, false, Some("1.0.0"));
+        assert_eq!(state.checks()[2], line(Mark::Note, "The VISE loader 0.9.10 is here and stays as it is. The mod was tried with 0.9.5."));
+        assert_eq!(state.blocker(), None);
+        let known = Loader { version: Some("0.9.5".into()), ..Loader::default() };
         let state = State { loader: known, ..state };
         assert_eq!(state.checks()[2], line(Mark::Ok, "The VISE loader is here (bundle 0.9.5)."));
+    }
+
+    #[test]
+    fn a_loader_that_is_switched_off_is_not_fetched_over() {
+        let folder = Folder::game("checks-off");
+        folder.put("vise_core.dll", b"their core");
+        folder.put("xinput1_4.dll.off", b"their loader");
+        let state = look(&folder, false, Some("1.0.0"));
+        assert!(!state.loader.can_fetch());
+        assert_eq!(state.checks()[2], line(Mark::Bad, "The VISE loader here is not whole (xinput1_4.dll is missing)."));
+        assert_eq!(state.blocker(), Some(Fail::OtherLoader(InTheWay::SwitchedOff)));
+        assert!(state.next_step().starts_with("Mods are switched off here"));
+    }
+
+    #[test]
+    fn each_runner_is_said_by_its_name() {
+        for layout in crate::testing::LAYOUTS {
+            let root = Folder::layout("checks-names", &layout);
+            let state = State::look(Some(&root.path(layout.engine)), false, None, &mut HashCache::default());
+            let text = &state.checks()[0].text;
+            assert!(text.starts_with(&format!("{} is in this folder (", layout.name)), "{text}");
+        }
+    }
+
+    #[test]
+    fn vice_mods_vi_is_told_apart_and_left_alone() {
+        let folder = Folder::game("checks-vice-mods");
+        folder.put("game/vicemods/plugins/vicemods/vise-menu/vise/vise_core.dll", b"theirs");
+        let game = folder.path("game").display().to_string().replace('\\', "/");
+        folder.put("launcher-config.json", format!(r#"{{"paths": {{"gameDir": "{game}"}}}}"#).as_bytes());
+        let state = look(&folder, false, Some("1.0.0"));
+        assert!(state.checks()[2].text.contains("Vice Mods VI has its own (version not known)"));
+        assert!(state.loader.can_fetch());
+        let theirs = State::look(Some(&folder.path("game")), false, None, &mut HashCache::default());
+        assert_eq!(theirs.blocker(), Some(Fail::ViceMods));
+        assert_eq!(no_game(&folder.path("game")), Fail::ViceMods);
     }
 
     #[test]

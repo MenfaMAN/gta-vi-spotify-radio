@@ -13,6 +13,7 @@ mod manifest;
 mod names;
 mod payload;
 mod picker;
+mod runners;
 #[cfg(test)]
 mod testing;
 mod text;

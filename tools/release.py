@@ -1,4 +1,4 @@
-"""Makes the download for people who do not build: a zip to unpack beside vodka.exe, with the plugin built so
+"""Makes the download for people who do not build: a zip to unpack beside the runner's engine program, with the plugin built so
 that no folder name of the PC it was built on is left in it.
 
   python tools/release.py [--wait]      --wait: starts once the game is closed (the build uses every core)
@@ -21,15 +21,15 @@ Your Spotify library inside GTA VI's radio menu. (Up to 0.4.0 it was called "Spo
 Unofficial, and at your own risk: read DISCLAIMER.txt beside this file first. Installing means you accept it.
 
 WHAT YOU NEED
-  - GTA VI, Xbox Series build 1.0.2.1, running on PC under VODKA. The plugin switches itself off on any
+  - GTA VI, Xbox Series build 1.0.2.1, running on PC. The plugin switches itself off on any
     other build.
-  - The VISE loader already in the folder that has vodka.exe: runner bundle 0.9.5
+  - The VISE loader already in the folder of the runner's engine program: runner bundle 0.9.5
     (https://github.com/letilav0/VISE/releases), unpacked as its own README says.
   - The Spotify app for Windows. For your library inside the game also Spotify Premium.
 
 INSTALL
   1. Close the game.
-  2. Unpack this zip into the folder that has vodka.exe, so that the plugin lies at
+  2. Unpack this zip into the folder of the runner's engine program (below), so that the plugin lies at
      plugins\\{name}.asi
   3. If you play with DLSS or FSR frame generation, have these two lines in vise.ini, under [vise]:
          enable_overlay = false
@@ -46,12 +46,11 @@ INSTALL
 A first look without an account: start the game once, close it, set  demo = yes  in
 plugins\\{name}.ini, and start it again.
 
-ANOTHER RUNNER THAN VODKA
-  Tried in the game on LarpCity 1.3.1, larp-more-better 0.8.1, Tequila 0.5.2, Clancy 1.11.0,
-  victory-bogdy 2.5.0 and under Vice Mods VI's app as well (the README says what was seen on each).
-  The loader and this zip go beside the runner's engine program: on LarpCity that is Larp\\bin (the
-  folder that has larp.exe), on larp-more-better and Clancy the bin folder, on Tequila the folder
-  that has tequila.exe.
+WHICH FOLDER
+  Beside the engine program, not the launcher: VODKA the app folder (vodka.exe), LarpCity Larp\\bin
+  (larp.exe), larp-more-better and Clancy the bin folder (larp.exe, clancy.exe), Tequila its own folder
+  (tequila.exe), victory-bogdy the folder of the version its launcher starts (victory-amd.exe).
+  AuxVI-Setup.exe from the release page finds it by itself. The README says what was seen on each.
 
 UPDATE     Unpack the new zip over the old one. Your settings are kept: the zip holds no settings file.
 REMOVE     Delete plugins\\{name}.asi, plugins\\{name}.ini and the folder plugins\\{name}.

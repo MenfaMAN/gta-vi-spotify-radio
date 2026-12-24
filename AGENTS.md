@@ -5,13 +5,15 @@ You are helping someone install this mod. Everything is scripted; follow this pa
 ## What it is
 
 A plugin that puts a Spotify station on the car radio of GTA VI (Xbox Series build 1.0.2.1 run on a
-Windows PC under VODKA), with the Spotify library shown in the game's radio menu. It needs the VISE
+Windows PC), with the Spotify library shown in the game's radio menu. It needs the VISE
 loader, which the set-up script fetches.
 
 ## Before you start
 
-- Windows. The folder that has `vodka.exe`: ask the person for it if you cannot find it; do not guess.
-- The game must be closed: check that no `vodka.exe` runs, and change nothing while one does.
+- Windows. The folder of the runner's engine program (`vodka.exe`, `larp.exe`, `clancy.exe`, `tequila.exe` or
+  `victory-amd.exe`; not the launcher): `AuxVI-Setup.exe --check "<folder>"` finds it from a folder near it. Ask the
+  person if you cannot find it; do not guess. "The engine's folder" below is this one.
+- The game must be closed: check that the engine program does not run, and change nothing while it does.
 - For "Install from the release" nothing else is needed. For "Build and install from the source":
   Python 3.11 or later, [Rust](https://rustup.rs) (`cargo`) and `git`.
 
@@ -35,7 +37,7 @@ installs, `--remove "<folder>"` takes it out again. Check the file's SHA-256 aga
 `digest` first, and pass `--accept-disclaimer` only after the person has read the disclaimer and
 said yes. Its exit code is 0 when all is well. If it will not run, do the steps by hand:
 
-1. **The loader.** The folder that has `vodka.exe` must hold VISE (`xinput1_4.dll`, `vise_core.dll`,
+1. **The loader.** The engine's folder must hold VISE (`xinput1_4.dll`, `vise_core.dll`,
    `vise.ini`). If it does not, download
    `https://github.com/letilav0/VISE/releases/download/v0.9.5/VISE-Runner-Bundle-0.9.5-windows-x64.zip`,
    check that its SHA-256 is `d4295e512904354bd1932d01a71ea2cd91a9fd6718635e68794f2c75e584622e`
@@ -43,13 +45,13 @@ said yes. Its exit code is 0 when all is well. If it will not run, do the steps 
    `xinput1_4.dll` that was there before.
 2. **The mod.** Ask `https://api.github.com/repos/MenfaMAN/auxvi/releases/latest` for the newest release.
    Download its one asset (`auxvi-<version>.zip`) and check the file's SHA-256 against
-   the asset's `digest` in that answer. Unpack it into the folder that has `vodka.exe`, so that the
+   the asset's `digest` in that answer. Unpack it into the engine's folder, so that the
    plugin lies at `plugins\spotify_radio.asi` and its texts in `plugins\spotify_radio\`. The zip
    holds no settings: unpacking a newer one over an older one is the update.
 3. **Two settings.** In `vise.ini`, under `[vise]`, have `enable_overlay = false` and
    `frame_gen_compat = safe` (keep a copy of the file as it was). With the loader's overlay on, the
    game's frame generation goes off; the mod needs no overlay.
-4. **Check.** `plugins\spotify_radio.asi` is there and is the size the zip said; no `vodka.exe` was
+4. **Check.** `plugins\spotify_radio.asi` is there and is the size the zip said; no game was
    started by you. Tell the person it works at once with the Spotify app open on the PC (what the app
    plays is on the car's Spotify station); "Connecting Spotify" below is for their library inside the
    game.

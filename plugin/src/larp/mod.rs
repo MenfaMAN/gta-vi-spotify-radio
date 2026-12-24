@@ -6,6 +6,7 @@ mod hash;
 mod info;
 mod memory;
 mod radio;
+mod song;
 mod sound;
 pub mod sprite;
 pub mod subtitle;
@@ -73,7 +74,8 @@ fn called_by_game<R>(run: impl FnOnce() -> R) -> R {
 }
 
 pub use hash::name_hash;
-pub use radio::{Heard, Listing, Radio, describe, on_headphones};
+pub use radio::{Heard, Listing, Radio, describe, is_ours, on_headphones, on_the_air};
+pub use song::{OnAir, on_air};
 pub use sound::Source;
 pub use tune::{carried_on, tune_headphones, tune_in, tune_vehicle};
 // For `rest`: the game's pictures of ours made small while nothing of ours is drawn, and how long

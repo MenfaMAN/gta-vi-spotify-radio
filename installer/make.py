@@ -16,10 +16,13 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 NAMES = ["plugins/spotify_radio.asi", "plugins/spotify_radio/LICENSE.txt", "plugins/spotify_radio/DISCLAIMER.txt", "plugins/spotify_radio/INSTALL.txt"]
 EXE = "AuxVI-Setup.exe"
+# The programs the game runs in, as src/runners.rs has them.
+ENGINES = ["vodka.exe", "larp.exe", "larp-znver5.exe", "clancy.exe", "tequila.exe", "victory-amd.exe"]
 
 
 def running():
-    return "vodka.exe" in subprocess.run(["tasklist", "/FI", "IMAGENAME eq vodka.exe", "/NH"], capture_output=True, text=True).stdout
+    there = subprocess.run(["tasklist", "/NH", "/FO", "CSV"], capture_output=True, text=True).stdout.lower()
+    return any(f'"{name}"' in there for name in ENGINES)
 
 
 def value(word):

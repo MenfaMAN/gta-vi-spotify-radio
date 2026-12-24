@@ -131,6 +131,42 @@ fn let_go_and_it_is_gone_within_half_a_second() {
     assert!(drive.acts.is_empty(), "{:?}", drive.acts);
 }
 
+/// Home scrolled down and the panel shut, by any way out: opened again it is at its top, as the highlight is,
+/// and Down goes to the first tile, not to where the page was.
+#[test]
+fn opened_again_after_scrolling_the_page_is_back_at_its_top() {
+    // On a keyboard: shut by its key, by B kept down, by time; opened again by the menu or by the key.
+    for shut in 0..3 {
+        let mut drive = Drive::new();
+        drive.go_in().tap(&[D, D, D, D]);
+        assert!(matches!(drive.at(), Stop::Card(card) if card >= 8), "far down Home: {:?}", drive.at());
+        match shut {
+            0 => drive.tap(&[keys::HOME]),
+            1 => drive.press(B).wait(900).let_go(B).wait(100),
+            _ => drive.wait(11_000),
+        };
+        assert!(!drive.stay.is_shown());
+        if shut == 0 {
+            drive.tap(&[keys::HOME]);
+        } else {
+            drive.press(L).wait(400);
+            assert_eq!((drive.at(), drive.browser.at()), (Stop::Tab(HOME), 0), "at its top before anyone goes in");
+            drive.let_go(L).wait(100).tap(&[D]);
+        }
+        assert_eq!((drive.at(), drive.browser.at()), (Stop::Tab(HOME), 0));
+        drive.tap(&[D]);
+        assert_eq!(drive.at(), Stop::Card(0));
+    }
+    // On a pad, Left let go and held again; the grid of another kind too.
+    let mut drive = Drive::on_a_pad();
+    drive.press(L).wait(400).tap(&[SD, SR, SR, SD, SD, SD]);
+    assert_eq!((drive.at(), drive.browser.first_row()), (Stop::Card(10), 1));
+    drive.let_go(L).wait(600).press(L).wait(400);
+    assert_eq!((drive.at(), drive.browser.first_row()), (Stop::Tab(PLAYLISTS), 0));
+    drive.tap(&[SD, SD]);
+    assert_eq!(drive.at(), Stop::Card(0));
+}
+
 /// The owner's drive of 24 December, 23:47:11 to 23:47:59 in `vise.log`: how long Left was held each time,
 /// and how long it was up before the next. The panel then stood on screen for 4 s after every one of them,
 /// and the triggers pulled in the long hold walked it about.

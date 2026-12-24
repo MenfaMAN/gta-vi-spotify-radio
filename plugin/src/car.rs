@@ -7,6 +7,7 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use crate::browse::{Asked, Browser, Key, SETTINGS};
+use crate::catch::{self, Catch};
 use crate::config::Config;
 use crate::connect::Connect;
 use crate::cues::{self, Cue};
@@ -30,6 +31,8 @@ use crate::stay::{self, Act, Stay};
 
 const UPDATE_EVERY: Duration = Duration::from_millis(100);
 const SAID_FOR: Duration = Duration::from_millis(2200);
+/// What a press for the song on the game's radio came to: a title and an artist take longer to read.
+const SAVED_FOR: Duration = Duration::from_millis(4500);
 const LINE_SHORTEST: f64 = 300.0;
 const LINE_LONGEST: f64 = 30_000.0;
 /// Debug: a file with `spotify` in it tunes the car in to this station.
@@ -97,6 +100,8 @@ pub struct Car {
     remote: Arc<Remote>,
     /// When the panel is on screen, and what the D-pad, A and B do in it.
     stay: Stay,
+    /// The song a station of the game's plays, saved to the Liked Songs.
+    catch: Catch,
     /// The runner's ways of reading the buttons that are answered by `hold`, once that was tried; and
     /// whether something is asked of it.
     ways: Option<crate::hold::Ways>,
@@ -130,7 +135,8 @@ impl Car {
             let remote = remote.clone();
             crate::plugin::work(move || remote.run(&crate::plugin::SHUTDOWN));
         }
-        Car { hash, sound, library, covers, browser, screen, pictures: [None; 2], shown: false, subtitles: prefs.episodes() || prefs.songs(), can_say, tuned: false, updated_at: None, named: None, seen: None, said_until: None, cues: Default::default(), lyrics: crate::lyrics::Lyrics::new(folder::data().join("lyrics"), vicehook::log), awaited: false, line: None, handle: 0, demo: demo.then(|| (crate::demo::first(), Instant::now())), connect, landed: false, stood_in: false, toast: None, prefs, prefs_file, phone: None, remote, stay: Stay::default(), ways: None, telling: false, putting_on: None }
+        let catch = Catch::new(library.clone(), vicehook::log);
+        Car { hash, sound, library, covers, browser, screen, pictures: [None; 2], shown: false, subtitles: prefs.episodes() || prefs.songs(), can_say, tuned: false, updated_at: None, named: None, seen: None, said_until: None, cues: Default::default(), lyrics: crate::lyrics::Lyrics::new(folder::data().join("lyrics"), vicehook::log), awaited: false, line: None, handle: 0, demo: demo.then(|| (crate::demo::first(), Instant::now())), connect, landed: false, stood_in: false, toast: None, prefs, prefs_file, phone: None, remote, stay: Stay::default(), catch, ways: None, telling: false, putting_on: None }
     }
 
     /// What plays right now: what Spotify says, or in the demo what is made out to play.
@@ -178,14 +184,17 @@ impl Car {
         // With the app on the phone open its page of what plays shows the same things.
         self.remote.frame(self.way(), shown || on_phone, self.browser.device.is_some() || self.phone.as_ref().is_some_and(Phone::on_devices), &now.uri, if self.demo.is_some() { DEMO_DEVICE } else { &config.spotify_device }, own);
         self.browser.devices = self.remote.view().devices.len();
+        let hears = self.demo.is_none() && self.tuned && now.heard;
+        self.remote.listen(hears);
         let said = self.act(acts, keyboard, config);
-        let news = self.connect.frame().or_else(|| self.remote.take_news()).or_else(|| self.take_news(&now, config));
+        let news = self.connect.frame().or_else(|| self.remote.take_news()).or_else(|| if hears { self.sound.own().take_added().map(|added| added.told()) } else { None }).or_else(|| self.take_news(&now, config));
         if let Some(text) = said.or(news) {
             // With the panel up it is said at the panel's foot: the game's subtitle line lies across it.
             if shown && self.screen.is_some() {
                 self.toast = Some((text, Instant::now() + SAID_FOR));
             } else {
-                self.say(&text);
+                let station = if config.spotify_name.is_empty() { "Spotify" } else { &config.spotify_name };
+                self.say_marked(&larp::subtitle::sung(station, &cues::clean(&text)), &text, SAID_FOR);
             }
         }
         // While the panel is put away its page is let go; an opening is timed.
@@ -196,7 +205,31 @@ impl Car {
             self.toast = None;
         }
         crate::rest::opened(opening, self.screen.as_ref());
+        self.catch_the_song(keyboard, config, on_phone);
         self.lines(config, &self.now());
+    }
+
+    /// The button for the song that plays on a station of the game's: pressed, it goes into the Liked Songs.
+    fn catch_the_song(&mut self, keyboard: &Keyboard, config: &Config, on_phone: bool) {
+        if self.demo.is_some() {
+            return;
+        }
+        let buttons = catch::Buttons { menu: keyboard.menu() && !on_phone && !self.stay.is_inside(), fresh: if on_phone { &[] } else { keyboard.fresh() }, key: config.save_song, stand_in: config.debug };
+        let radio = || {
+            let song = larp::on_air();
+            let station = song.as_ref().map(|song| song.station);
+            catch::Radio { ours: station.is_some_and(larp::is_ours), on_the_air: station.and_then(larp::on_the_air), song }
+        };
+        let Some(said) = self.catch.frame(&buttons, radio) else {
+            return;
+        };
+        vicehook::log(&format!("catch: told: {said}"));
+        if self.shown && self.screen.is_some() {
+            self.toast = Some((said, Instant::now() + SAVED_FOR));
+        } else {
+            let station = if config.spotify_name.is_empty() { "Spotify" } else { &config.spotify_name };
+            self.say_marked(&larp::subtitle::sung(station, &cues::clean(&said)), &said, SAVED_FOR);
+        }
     }
 
     /// Which way shuffle and repeat are read and set: by the Spotify app while that is the sound, by the
@@ -662,14 +695,20 @@ impl Car {
     }
 
     fn say(&mut self, text: &str) {
+        self.say_marked(&cues::clean(text), text, SAID_FOR);
+    }
+
+    /// Says `marked`, a text with the game's marks in it, on the subtitle line for as long as `time`; `plain` is the
+    /// same without them, for where there is no such line.
+    fn say_marked(&mut self, marked: &str, plain: &str, time: Duration) {
         if !self.can_say {
-            vicehook::notify(text);
+            vicehook::notify(plain);
             return;
         }
         self.take_off();
-        self.handle = larp::subtitle::show(&cues::clean(text), SAID_FOR.as_millis() as u32);
+        self.handle = larp::subtitle::show(marked, time.as_millis() as u32);
         LINE.store(self.handle, Ordering::SeqCst);
-        self.said_until = Some(Instant::now() + SAID_FOR);
+        self.said_until = Some(Instant::now() + time);
     }
 
     /// A podcast episode the listener has a subtitle file for gets its lines on the game's subtitle line,

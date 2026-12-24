@@ -63,6 +63,7 @@ const NOT_LISTED: u32 = 0xc00;
 const OFF_WHEEL: u32 = 0x400;
 const NOT_FOUND: u32 = 0x3000;
 const HIDDEN: u32 = 0x1000;
+const NOT_BROADCAST: u32 = NOT_LISTED | NOT_FOUND;
 const ORDER_STEP: u32 = 1000;
 
 const DECK_CONSTRUCT: u64 = 0x0117_43C0;
@@ -256,6 +257,24 @@ pub fn station_of(hash: u32) -> Option<u64> {
     block::all().into_iter().find(|block| block::hash_of(*block) == Some(hash))
 }
 
+/// The station is one of ours.
+pub fn is_ours(hash: u32) -> bool {
+    station_of(hash).is_some()
+}
+
+/// Whether the station is one of the radio menu's own row, not one on demand; None when the game's list does
+/// not have it.
+pub fn on_the_air(hash: u32) -> Option<bool> {
+    let list = stations(manager()?)?;
+    list.into_iter().filter_map(settings_of).find(|settings| settings[SETTINGS_NAME] == hash).map(|settings| broadcast(settings[0]))
+}
+
+/// A broadcast station by the first word of its settings: none of the bits that say what else one can be (read
+/// off the 22 stations of the radio's row, which have none of them, and those on demand, which all do).
+fn broadcast(flags: u32) -> bool {
+    flags & NOT_BROADCAST == 0
+}
+
 fn refresh(station: u64, hash: u32) -> Option<u64> {
     let track = track_record(hash)?;
     let kept = read::<u32>(station + STATION_DECK_COUNT)? > 0 && read(station + block::DECK + DECK_TITLES) == Some(station + block::TITLES);
@@ -418,6 +437,12 @@ fn manager() -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_radios_row_is_told_from_what_is_on_demand() {
+        assert!(broadcast(0xaaa0_0010) && broadcast(0xaaa0_0210));
+        assert!(!broadcast(0xaaa0_1010) && !broadcast(0xaaa0_1210) && !broadcast(0xaaa0_0410));
+    }
 
     #[test]
     fn a_passengers_car_playing_one_of_ours_counts_as_heard() {

@@ -195,8 +195,10 @@ impl Browser {
         }
     }
 
-    /// The radio menu was opened: the kind in view is shown from outside, with nothing opened in it.
+    /// The radio menu was opened: the kind in view is shown from outside, with nothing opened in it, and each
+    /// kind from its top, so that Down from the row of kinds goes to what lies right under it.
     pub fn look(&mut self) {
+        (self.at, self.first_row, self.setting) = Default::default();
         (self.chip, self.device, self.detail) = (None, None, None);
         (self.on_now, self.tabs) = (false, true);
         self.search.in_results = false;

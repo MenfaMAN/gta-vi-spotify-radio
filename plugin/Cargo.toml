@@ -1,6 +1,6 @@
 [package]
 name = "spotify_radio"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2024"
 license = "AGPL-3.0-only"
 authors = ["mat.nikola", "the authors of ViceRadio"]
@@ -35,6 +35,10 @@ path = "src/bin/uishot.rs"
 [[bin]]
 name = "phoneshot"
 path = "src/bin/phoneshot.rs"
+
+[[bin]]
+name = "songcheck"
+path = "src/bin/songcheck.rs"
 
 [[bin]]
 name = "findcheck"

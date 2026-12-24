@@ -72,6 +72,17 @@ pub fn carried_on() -> bool {
     vicehook::native(CARRIED_ON, &[])[0] & 0xFF != 0
 }
 
+/// Whose radio the player listens to, as the game's natives want to be asked about it, and its station: the
+/// vehicle they sit in, in whichever seat, else they themselves with the radio they carry. Script thread only.
+pub fn listened_to() -> Option<([u64; 2], u32)> {
+    if let Some(station) = in_car() {
+        let ped = vicehook::native(PLAYER, &[]);
+        return Some((vicehook::native(VEHICLE_OF, &[ped[0], ped[1], NO]), station));
+    }
+    let station = carried()?;
+    Some((vicehook::native(PLAYER, &[]), station))
+}
+
 /// The station we last tuned the carried radio to: what it is on while the game does not say.
 static CARRIED_TO: AtomicU32 = AtomicU32::new(0);
 /// What was last written to the log of the carried radio.

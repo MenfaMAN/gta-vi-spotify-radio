@@ -6,9 +6,10 @@
 use crate::{
     canvas::{self, Canvas, Color, Rect},
     checks::{Action, Check, IniState, Inside, Installed, Loader, Mark, State},
-    loader,
-    names::{DISCLAIMER_TXT, TITLE},
+    loader::{self, InTheWay},
+    names::{DISCLAIMER_TXT, LOADER_FILES, TITLE},
     payload::Payload,
+    runners::{Engine, Found, Kind},
     text::{blocks, Block},
     win::wide,
 };
@@ -206,6 +207,10 @@ impl Drop for Painter {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Id {
     Browse,
+    /// Back to the list of the engines that were found.
+    Others,
+    /// One of that list.
+    Pick(usize),
     Check,
     Remove,
     Main,
@@ -220,6 +225,8 @@ pub enum Id {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Page {
     Main,
+    /// Several engines were found: which one?
+    Choose,
     Disclaimer,
     Remove,
 }
@@ -236,6 +243,8 @@ pub enum Tone {
 pub struct View {
     pub page: Page,
     pub state: State,
+    /// The engines to choose from, when there are several.
+    pub choices: Vec<Found>,
     /// What the last action said. Without it the next step is shown.
     pub message: Option<(Tone, String)>,
     pub accept: bool,
@@ -253,7 +262,7 @@ pub struct View {
 impl View {
     pub fn new(state: State, payload: &Payload) -> View {
         let words = String::from_utf8_lossy(payload.file(DISCLAIMER_TXT).unwrap_or_default()).to_string();
-        View { page: Page::Main, state, message: None, accept: false, purge: false, scroll: 0.0, hover: None, pressed: None, focus: None, busy: None, disclaimer: blocks(&words) }
+        View { page: Page::Main, state, choices: Vec::new(), message: None, accept: false, purge: false, scroll: 0.0, hover: None, pressed: None, focus: None, busy: None, disclaimer: blocks(&words) }
     }
 }
 
@@ -283,6 +292,7 @@ pub fn draw(p: &mut Painter, view: &View) -> Frame {
     p.canvas().fill(BACK);
     match view.page {
         Page::Main => main_page(p, view, &mut frame),
+        Page::Choose => choose_page(p, view, &mut frame),
         Page::Disclaimer => disclaimer_page(p, view, &mut frame),
         Page::Remove => remove_page(p, view, &mut frame),
     }
@@ -474,18 +484,23 @@ fn main_page(p: &mut Painter, view: &View, frame: &mut Frame) {
         None => "Your Spotify on the car radio.".to_string(),
     };
     header(p, TITLE, &under);
-    p.text(Font::Small, MUTED, p.at(32.0, 100.0, 400.0, 20.0), "Game folder", MIDDLE);
-    let field = p.at(32.0, 124.0, 564.0, 44.0);
+    p.text(Font::Small, MUTED, p.at(32.0, 100.0, 696.0, 20.0), "The folder of the program you start the game with", MIDDLE);
+    let several = view.choices.len() > 1;
+    let room = if several { 432.0 } else { 564.0 };
+    let field = p.at(32.0, 124.0, room, 44.0);
     panel(p, field, 11.0, CARD, EDGE);
     let (words, ink) = match &state.folder {
         Some(folder) => (folder.display().to_string(), TEXT),
-        None => ("The folder that has vodka.exe".to_string(), FAINT),
+        None => ("Not chosen yet".to_string(), FAINT),
     };
-    p.text(Font::Body, ink, p.at(48.0, 124.0, 532.0, 44.0), &words, MIDDLE | PATH);
+    p.text(Font::Body, ink, p.at(48.0, 124.0, room - 32.0, 44.0), &words, MIDDLE | PATH);
+    if several {
+        button(p, frame, view, Id::Others, [476.0, 124.0, 120.0, 44.0], &format!("Found: {}", view.choices.len()), Look::Plain, idle);
+    }
     button(p, frame, view, Id::Browse, [608.0, 124.0, 120.0, 44.0], "Browse...", Look::Plain, idle);
-    p.text(Font::Small, FAINT, p.at(32.0, 172.0, 696.0, 20.0), "You can also drop the folder on this window.", MIDDLE);
+    p.text(Font::Small, FAINT, p.at(32.0, 172.0, 696.0, 20.0), "You can also drop the folder, or the program itself, on this window.", MIDDLE);
     let mut bottom = checks_card(p, &state.checks(), 202.0);
-    if state.game && !state.loader.present() {
+    if state.game() && state.loader.can_fetch() {
         bottom = loader_strip(p, frame, view, bottom + 12.0);
     }
     let action = state.action();
@@ -499,6 +514,35 @@ fn main_page(p: &mut Painter, view: &View, frame: &mut Frame) {
     if sentence(p, view, 568.0) < bottom + 8.0 {
         p.cut_off = true;
     }
+}
+
+/// How many engines the list has room for.
+const ROWS: usize = 6;
+
+/// The engines that were found, each one to press.
+fn choose_page(p: &mut Painter, view: &View, frame: &mut Frame) {
+    let s = p.scale;
+    header(p, "Which one?", "Several programs that start the game were found. Choose the one you play with.");
+    for (index, found) in view.choices.iter().take(ROWS).enumerate() {
+        let id = Id::Pick(index);
+        let top = 100.0 + index as f32 * 72.0;
+        let area = p.at(32.0, top, 696.0, 62.0);
+        if view.focus == Some(id) {
+            p.canvas().ring(area.grown(3.0 * s), 16.0 * s, 2.0 * s, FOCUS);
+        }
+        let fill = if view.pressed == Some(id) { CARD.mix(Color(0x000000), 0.18) } else if view.hover == Some(id) { CARD.mix(Color(0xFFFFFF), 0.06) } else { CARD };
+        panel(p, area, 14.0, fill, if view.hover == Some(id) { ACCENT } else { EDGE });
+        let chosen = if found.chosen { ", the version its launcher starts" } else { "" };
+        p.text(Font::Strong, TEXT, p.at(50.0, top + 8.0, 660.0, 22.0), &format!("{} ({}{chosen})", found.engine.name(), found.engine.exe), MIDDLE);
+        p.text(Font::Small, MUTED, p.at(50.0, top + 32.0, 660.0, 20.0), &found.folder.display().to_string(), MIDDLE | PATH);
+        frame.hits.push(Hit { id, area, enabled: true });
+    }
+    let more = view.choices.len().saturating_sub(ROWS);
+    if more > 0 {
+        p.text(Font::Small, NOTE, p.at(32.0, 540.0, 696.0, 20.0), &format!("And {more} more. With Browse you can show the folder of the one you want."), MIDDLE);
+    }
+    button(p, frame, view, Id::Back, [32.0, 586.0, 112.0, 46.0], "Back", Look::Plain, true);
+    button(p, frame, view, Id::Browse, [608.0, 586.0, 120.0, 46.0], "Browse...", Look::Plain, true);
 }
 
 fn disclaimer_page(p: &mut Painter, view: &View, frame: &mut Frame) {
@@ -564,8 +608,10 @@ fn remove_page(p: &mut Painter, view: &View, frame: &mut Frame) {
 }
 
 /// The names `--state` takes.
-pub const SAMPLES: [&str; 12] =
-    ["fresh", "installed", "missing-loader", "update", "running", "no-folder", "wrong-folder", "no-plugin", "downloading", "disclaimer", "disclaimer-end", "remove"];
+pub const SAMPLES: [&str; 18] = [
+    "fresh", "installed", "missing-loader", "update", "running", "no-folder", "wrong-folder", "no-plugin", "downloading", "disclaimer", "disclaimer-end", "remove",
+    "choose", "choose-many", "other-loader", "loader-off", "vice-mods", "vice-mods-folder",
+];
 
 /// A made-up view for a picture. Nothing on the disk is looked at.
 pub fn sample(name: &str, payload: &Payload) -> Option<View> {
@@ -573,16 +619,26 @@ pub fn sample(name: &str, payload: &Payload) -> Option<View> {
     let inside = Inside { version: version.to_string(), plugin: "new".into() };
     let installed = |version: &str, plugin: &str| Some(Installed { version: Some(version.to_string()), plugin: Some(plugin.to_string()), changed: false });
     let ready = State {
-        folder: Some(PathBuf::from("D:\\Games\\VODKA\\app")),
-        game: true,
+        folder: Some(PathBuf::from("D:\\Games\\Larp\\bin")),
+        engine: Some(Engine { kind: Kind::LarpCity, exe: "larp.exe" }),
+        vice_mods: false,
         running: false,
-        loader: Loader { missing: Vec::new(), version: Some(loader::VERSION) },
+        loader: Loader { version: Some(loader::VERSION.into()), ..Loader::default() },
         ini: IniState::NeedsChange,
         installed: None,
         accepted: false,
         listed: false,
         inside: Some(inside),
     };
+    let none = Loader { missing: LOADER_FILES.to_vec(), ..Loader::default() };
+    let one = |kind, exe, folder: &str, chosen| Found { folder: PathBuf::from(folder), engine: Engine { kind, exe }, chosen };
+    let bogdy = "C:\\Users\\you\\AppData\\Local\\VIctoryBogdy\\launcher\\versions";
+    let choices = vec![
+        one(Kind::LarpCity, "larp.exe", "D:\\Games\\Larp\\bin", false),
+        one(Kind::VictoryBogdy, "victory-amd.exe", &format!("{bogdy}\\v3.1.0"), true),
+        one(Kind::VictoryBogdy, "victory-amd.exe", &format!("{bogdy}\\v2.5.0"), false),
+        one(Kind::Larp, "larp.exe", "E:\\A folder with a rather long name for what is in it\\and another long one below that\\some-larp\\bin", false),
+    ];
     let done = State { ini: IniState::Fine, installed: installed(version, "new"), accepted: true, listed: true, ..ready.clone() };
     let mut view = View::new(ready.clone(), payload);
     if view.disclaimer.is_empty() {
@@ -594,14 +650,34 @@ pub fn sample(name: &str, payload: &Payload) -> Option<View> {
             view.state = done;
             view.message = Some((Tone::Good, format!("{TITLE} {version} is installed. Start the game, get in a car, hold the radio button and go to the Spotify tile.")));
         }
-        "missing-loader" => view.state = State { loader: Loader { missing: vec!["xinput1_4.dll", "vise_core.dll"], version: None }, ini: IniState::Missing, ..ready },
+        "missing-loader" => view.state = State { loader: none, ini: IniState::Missing, ..ready },
+        "other-loader" => view.state = State { loader: Loader { version: Some("0.9.10".into()), ..Loader::default() }, ..ready },
+        "loader-off" => view.state = State { loader: Loader { missing: vec!["xinput1_4.dll"], in_the_way: Some(InTheWay::SwitchedOff), ..Loader::default() }, ..ready },
+        "vice-mods" => {
+            let engine = Some(Engine { kind: Kind::VictoryBogdy, exe: "victory-amd.exe" });
+            view.state = State { folder: Some(PathBuf::from(format!("{bogdy}\\v3.1.0"))), engine, loader: Loader { vice_mods: Some("0.9.7".into()), ..none }, ini: IniState::Missing, ..ready };
+        }
+        "vice-mods-folder" => view.state = State { folder: Some(PathBuf::from("D:\\Games\\game files")), engine: None, vice_mods: true, ..ready },
+        "choose" => {
+            view.choices = choices;
+            view.page = Page::Choose;
+            view.hover = Some(Id::Pick(1));
+        }
+        "choose-many" => {
+            view.choices = [choices.clone(), choices].concat();
+            view.page = Page::Choose;
+            view.focus = Some(Id::Pick(0));
+        }
         "update" => view.state = State { installed: installed("0.1.0", "old"), ..done },
-        "running" => view.state = State { running: true, ..ready },
-        "no-folder" => view.state = State { folder: None, game: false, ..ready },
-        "wrong-folder" => view.state = State { folder: Some(PathBuf::from("C:\\Program Files\\Some Other Game With A Rather Long Name\\binaries\\win64\\shipping")), game: false, ..ready },
+        "running" => {
+            view.choices = choices;
+            view.state = State { running: true, ..ready };
+        }
+        "no-folder" => view.state = State { folder: None, engine: None, ..ready },
+        "wrong-folder" => view.state = State { folder: Some(PathBuf::from("C:\\Program Files\\Some Other Game With A Rather Long Name\\binaries\\win64\\shipping")), engine: None, ..ready },
         "no-plugin" => view.state = State { inside: None, ..ready },
         "downloading" => {
-            view.state = State { loader: Loader { missing: vec!["xinput1_4.dll", "vise_core.dll"], version: None }, ini: IniState::Missing, ..ready };
+            view.state = State { loader: none, ini: IniState::Missing, ..ready };
             view.busy = Some(("Fetching the VISE loader from github.com: 7 of 16 MB.".into(), 0.44));
         }
         "disclaimer" => {
@@ -677,6 +753,19 @@ mod tests {
             assert_eq!(enabled(&hits("disclaimer"), Id::Confirm), Some(false));
             assert_eq!(enabled(&hits("disclaimer-end"), Id::Confirm), Some(true));
             assert_eq!(enabled(&hits("downloading"), Id::Browse), Some(false));
+            // The loader is only offered where none would be written over.
+            for name in ["other-loader", "loader-off", "vice-mods-folder"] {
+                assert_eq!(enabled(&hits(name), Id::GetLoader), None, "{name}");
+            }
+            assert_eq!(enabled(&hits("other-loader"), Id::Main), Some(true));
+            assert_eq!(enabled(&hits("loader-off"), Id::Main), Some(false));
+            assert_eq!(enabled(&fresh, Id::Others), None);
+            assert_eq!(enabled(&running, Id::Others), Some(true));
+            let choose = hits("choose");
+            assert_eq!(enabled(&choose, Id::Pick(3)), Some(true));
+            assert_eq!(enabled(&choose, Id::Pick(4)), None);
+            assert_eq!(enabled(&hits("choose-many"), Id::Pick(5)), Some(true));
+            assert_eq!(enabled(&hits("choose-many"), Id::Pick(6)), None);
         });
     }
 
