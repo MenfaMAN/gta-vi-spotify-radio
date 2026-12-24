@@ -390,7 +390,7 @@ with the loader's overlay on, frame generation goes off.
 
 - **Radio.** The game layer (`plugin/src/larp`) adds a station to the game's own list and feeds it
   48 kHz stereo through the game's audio engine. It is forked from
-  [ViceRadio](https://git.gtahub.st/EmberReD/viceradio).
+  ViceRadio.
 - **Spotify audio.** The plugin runs Spotify's official player, Soloist, as a child process, turns its
   Windows audio session down to nothing, and takes that one process's output with WASAPI process
   loopback into the radio. Nothing is decrypted, saved or re-encoded by the plugin; control goes
@@ -447,7 +447,7 @@ The short of [DISCLAIMER.md](DISCLAIMER.md), which is the one that counts:
 
 ## Credits and licence
 
-- [ViceRadio](https://git.gtahub.st/EmberReD/viceradio) by EmberReD: the radio game layer this is
+- ViceRadio by EmberReD: the radio game layer this is
   forked from (AGPL-3.0-only).
 - [VISE](https://github.com/letilav0/VISE) by letilav0: the loader, its game UI bridge and its notes
   on the game (MIT).
