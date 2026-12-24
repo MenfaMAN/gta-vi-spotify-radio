@@ -8,6 +8,13 @@
 //! - The app's volume is the listener's: what it was is written to a small file before it is turned down
 //!   and given back as soon as nobody listens. A game that ended badly is mended from that file: at once
 //!   by a small guard that outlives the game (`guard`), or else when the game is next started.
+//! - The YouTube Music window (`ytmusic`) is taken in just the same way: `Program` says which of the two a
+//!   `Desktop` looks after, and how its processes and its part of the media controls are told.
+//! - That window is never turned up while it gives sound. Its close button pressed during a song brings up a
+//!   question of the page's own, and until that is answered the page takes no pause although the browser
+//!   says it is paused: what counts is the sound itself, which Windows measures before the volume. Such a
+//!   window stays silent until it has stopped or is gone, however long that takes; with the game gone too,
+//!   the guard waits for it.
 
 use std::ffi::c_void;
 use std::os::windows::process::CommandExt;
@@ -19,7 +26,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use windows::Media::Control::{GlobalSystemMediaTransportControlsSession as Session, GlobalSystemMediaTransportControlsSessionManager as Manager, GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status};
 use windows::Storage::Streams::{Buffer, DataReader, InputStreamOptions};
-use windows::Win32::Foundation::CloseHandle;
+use windows::Win32::Foundation::{CloseHandle, WAIT_TIMEOUT};
 use windows::Win32::System::Com::{CLSCTX_LOCAL_SERVER, COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize, IDispatch, IServiceProvider};
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Shell::{CSIDL_DESKTOP, IShellBrowser, IShellDispatch2, IShellFolderViewDual, IShellWindows, SID_STopLevelBrowser, SVGIO_BACKGROUND, SWC_DESKTOP, SWFO_NEEDDISPATCH, ShellWindows};
@@ -31,6 +38,7 @@ use windows::Win32::System::Threading::{GetCurrentProcess, INFINITE, OpenProcess
 use crate::audio::{CHANNELS, RATE};
 use crate::soloist::{App, Now};
 use crate::tap::{self, DOWN, Flow, Held, Level, QUIET};
+use crate::{kept, ytmusic};
 
 /// The app's program. Both the build from Spotify's own installer and the one from the Store have it.
 const PROGRAM: &str = "spotify.exe";
@@ -53,6 +61,8 @@ const LEFT_AFTER: Duration = Duration::from_millis(1500);
 const GIVE_UP: Duration = Duration::from_secs(4);
 /// The app's last sound has gone this long after it stopped: its volume is the listener's again.
 const SETTLE: Duration = Duration::from_millis(400);
+/// Whether a window that was to be paused still gives sound is looked at this often.
+const HEAR_EVERY: Duration = Duration::from_millis(100);
 /// What the capture holds from before the app was turned down is over after this.
 const SAFE_AFTER: Duration = Duration::from_millis(150);
 /// The name Windows' rundll32 asks the plugin's file for the guard by.
@@ -62,8 +72,12 @@ const GUARD_TRIES: u32 = 5;
 const NO_WINDOW: u32 = 0x0800_0000;
 /// Asks Windows to start a program outside the job this one is in (`CREATE_BREAKAWAY_FROM_JOB`).
 const OUT_OF_JOB: u32 = 0x0100_0000;
-/// What the guard did, written beside its note: read when an app was left turned down.
-const GUARD_SAID: &str = "spotify-volume-guard.txt";
+
+/// A window closed while it was turned down is not waited for: after this many tries, in which what Windows
+/// keeps for its browser was put right, nothing is owed any more.
+const CLOSED_TRIES: u32 = 10;
+/// The listener's own browser is looked after for this long after the window was last turned down.
+const SPARE_FOR: Duration = Duration::from_secs(5);
 /// A volume owed to the app is tried to be given back this often.
 const OWED_EVERY: Duration = Duration::from_secs(1);
 /// The cover is read again this long after a song began: the app hands it over a little late.
@@ -80,6 +94,76 @@ const TO_UNIX_MS: f64 = 11_644_473_600_000.0;
 const FULL: Level = Level { volume: 1.0, muted: false };
 /// The names of covers handed to `covers` begin with this.
 pub const COVER: &str = "appcover:";
+
+/// The program whose sound is taken: "the app" in all of this module.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Program {
+    Spotify,
+    /// The YouTube Music window, which has this folder for its browser profile.
+    Window(PathBuf),
+}
+
+impl Program {
+    /// Whose volume the file `note` is for: the guard is told no more than that file.
+    pub fn of_note(note: &Path) -> Program {
+        if note.file_name().is_some_and(|name| name == ytmusic::NOTE) { Program::Window(note.with_file_name(ytmusic::FOLDER)) } else { Program::Spotify }
+    }
+
+    /// Its first process and all of them; None while it does not run.
+    fn find(&self) -> Option<(u32, Vec<u32>)> {
+        match self {
+            Program::Spotify => app_among(&processes()),
+            Program::Window(profile) => {
+                // A browser may run on for a while without a window: that is a closed one to the listener.
+                let first = ytmusic::first_process(profile).filter(|first| ytmusic::has_window(*first))?;
+                Some((first, ytmusic::tree(first, &processes()))).filter(|(_, all)| !all.is_empty())
+            }
+        }
+    }
+
+    /// Its processes, also those that live on for a moment without a window: they may still give sound.
+    fn pids(&self) -> Vec<u32> {
+        match self {
+            Program::Spotify => self.find().map(|(_, all)| all).unwrap_or_default(),
+            Program::Window(profile) => ytmusic::first_process(profile).map(|first| ytmusic::tree(first, &processes())).unwrap_or_default(),
+        }
+    }
+
+    /// It says that it plays. That it does not is no proof: see `gives_sound`.
+    fn says_it_plays(&self, manager: Option<&Manager>) -> bool {
+        manager.and_then(|manager| self.session(manager)).and_then(|session| session.GetPlaybackInfo().ok()).and_then(|info| info.PlaybackStatus().ok()) == Some(Status::Playing)
+    }
+
+    /// Its part of Windows' media controls.
+    fn session(&self, manager: &Manager) -> Option<Session> {
+        let ours = if *self == Program::Spotify { is_spotify } else { ytmusic::is_session };
+        let sessions = manager.GetSessions().ok()?;
+        (0..sessions.Size().ok()?).filter_map(|at| sessions.GetAt(at).ok()).find(|session| session.SourceAppUserModelId().is_ok_and(|id| ours(&id.to_string())))
+    }
+
+    /// How it stands, for the rest of the station.
+    fn stands(&self, open: bool) -> App {
+        match (self, open) {
+            (Program::Spotify, true) => App::Open,
+            (Program::Spotify, false) => App::Closed,
+            (Program::Window(_), true) => App::WindowOpen,
+            (Program::Window(_), false) => App::WindowClosed,
+        }
+    }
+
+    /// A line for the log, written here for the Spotify app, in the words for this program.
+    fn told(&self, line: &str) -> String {
+        match self {
+            Program::Spotify => line.to_string(),
+            Program::Window(_) => line.replace("the Spotify app", ytmusic::CALLED).replace("Spotify:", &format!("{}:", ytmusic::STATION)),
+        }
+    }
+
+    /// What the guard did, written beside its note: read when an app was left turned down.
+    fn guard_said(&self) -> &'static str {
+        if *self == Program::Spotify { "spotify-volume-guard.txt" } else { "ytmusic-volume-guard.txt" }
+    }
+}
 
 /// What the app lets be done with what it plays.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -146,7 +230,7 @@ pub fn app_among(processes: &[(u32, u32, String)]) -> Option<(u32, Vec<u32>)> {
 }
 
 /// Every process of the PC: its id, its parent's id and its program's name.
-fn processes() -> Vec<(u32, u32, String)> {
+pub fn processes() -> Vec<(u32, u32, String)> {
     let mut all = Vec::new();
     unsafe {
         let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
@@ -164,9 +248,30 @@ fn processes() -> Vec<(u32, u32, String)> {
     all
 }
 
-/// The note of the app's volume as it is written to its file.
+/// The note of the app's volume as it is written to its file, with the id of the program that owes it (this one).
 pub fn write_note(level: Level) -> String {
-    format!("# The volume the Spotify app had before the car radio turned it down. It is given back from here.\r\nvolume = {}\r\nmuted = {}\r\n", level.volume, if level.muted { "yes" } else { "no" })
+    format!("# The volume the app had before the car radio turned it down. It is given back from here.\r\nvolume = {}\r\nmuted = {}\r\nby = {}\r\n", level.volume, if level.muted { "yes" } else { "no" }, std::process::id())
+}
+
+/// The program that a note says it was written by.
+fn owed_by(note: &str) -> Option<u32> {
+    note.lines().filter_map(|line| line.split_once('=')).find(|(key, _)| key.trim() == "by").and_then(|(_, pid)| pid.trim().parse().ok())
+}
+
+/// Whether the note is another running program's by now, for the guard of program `pid`: the game was started
+/// again and holds the window itself. Two that look after one window would undo each other's work.
+fn taken_over(note: &str, pid: u32, runs: &dyn Fn(u32) -> bool) -> bool {
+    owed_by(note).is_some_and(|by| by != pid && runs(by))
+}
+
+fn runs(pid: u32) -> bool {
+    unsafe {
+        OpenProcess(PROCESS_SYNCHRONIZE, false, pid).is_ok_and(|process| {
+            let runs = WaitForSingleObject(process, 0) == WAIT_TIMEOUT;
+            let _ = CloseHandle(process);
+            runs
+        })
+    }
 }
 
 /// The volume a note names; None when it names none that can be set.
@@ -212,13 +317,66 @@ pub enum Repair {
     Done(usize, Level),
     /// A volume is owed, and the app is closed or has no sound session yet: the note is kept.
     Later,
+    /// The window still gives sound, or says it plays: it stays turned down and the note is kept.
+    Plays,
 }
 
-/// Gives the Spotify app its volume back where a game that ended badly left it turned down. Needs COM on
-/// the thread it is called on.
+/// Gives the app its volume back where a game that ended badly left it turned down. Needs COM on the
+/// thread it is called on.
 pub fn repair(note: &Path) -> Repair {
-    let pids = app_among(&processes()).map(|(_, all)| all).unwrap_or_default();
-    repair_of(note, &pids)
+    let program = Program::of_note(note);
+    if program == Program::Spotify { repair_of(note, &program.pids()) } else { repair_window(note, &program, &program.pids(), controls_of_windows().as_ref()) }
+}
+
+/// `repair` for the window, whose processes are `ours`: only once it is silent.
+fn repair_window(note: &Path, program: &Program, ours: &[u32], manager: Option<&Manager>) -> Repair {
+    spare(ours, &processes(), std::fs::read_to_string(note).ok().as_deref().and_then(read_note).unwrap_or(FULL));
+    let down = tap::levels(&|pid| ours.contains(&pid)).iter().any(|level| level.volume <= DOWN);
+    if down && (program.says_it_plays(manager) || !stays_silent(&|| gives_sound(ours), SETTLE)) {
+        // With it whatever sound it began meanwhile.
+        tap::turn_down(&|pid| ours.contains(&pid));
+        return Repair::Plays;
+    }
+    repair_of(note, ours)
+}
+
+/// Whether processes `ours` give sound right now, as Windows measures it: before the volume, so also while
+/// they are turned down.
+fn gives_sound(ours: &[u32]) -> bool {
+    tap::peak(&|pid| ours.contains(&pid)) > QUIET
+}
+
+/// Whether nothing `sounds` for as long as `time`. Waits that long at most.
+fn stays_silent(sounds: &dyn Fn() -> bool, time: Duration) -> bool {
+    let until = Instant::now() + time;
+    while !sounds() {
+        if Instant::now() >= until {
+            return true;
+        }
+        std::thread::sleep(TICK);
+    }
+    false
+}
+
+fn controls_of_windows() -> Option<Manager> {
+    Manager::RequestAsync().and_then(|asked| asked.join()).ok()
+}
+
+/// Keeps in `known` the window's processes: those it has `now`, and those it had that still run. Closed in the
+/// middle of a song it loses its window and its first process before the one that makes the sound, and what
+/// is not known for the window's would be taken for the listener's own browser and turned up (`spare`).
+fn remember(known: &mut Vec<u32>, now: &[u32], processes: &[(u32, u32, String)]) {
+    known.retain(|pid| !now.contains(pid) && processes.iter().any(|(id, _, name)| id == pid && ytmusic::PROGRAMS.iter().any(|program| name.eq_ignore_ascii_case(program))));
+    known.extend_from_slice(now);
+}
+
+/// The listener's own browser is the same program as the window (whose processes are `ours`): what it
+/// plays next would come up as quiet as the window was turned down, because Windows keeps one volume for
+/// the program (`kept`). That is put back to `level`, and so is what came up quiet already.
+fn spare(ours: &[u32], processes: &[(u32, u32, String)], level: Level) {
+    let others = ytmusic::others(ours, processes);
+    tap::give_back(&|pid| others.contains(&pid), level);
+    kept::mend(&ytmusic::PROGRAMS, level.volume);
 }
 
 /// The job (Windows' way of tying programs together) this program runs in, as far as the guard's life
@@ -264,7 +422,8 @@ pub fn job() -> Job {
 /// out for a program whose job lets none of its own out. The shell's desktop window is asked for its
 /// scripting object, and that one starts the program, as a click on the desktop would. On a thread of
 /// its own: the shell's objects want COM set up their way, and the game's threads are not ours to set.
-pub fn through_the_shell(program: &str, arguments: &str) -> Result<(), String> {
+/// `show`: how its window comes up, as Windows counts that (0 hidden, 1 as usual).
+pub fn through_the_shell(program: &str, arguments: &str, show: i32) -> Result<(), String> {
     let (program, arguments) = (program.to_string(), arguments.to_string());
     let asked = std::thread::spawn(move || unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
@@ -275,7 +434,7 @@ pub fn through_the_shell(program: &str, arguments: &str) -> Result<(), String> {
             let browser: IShellBrowser = desktop.cast::<IServiceProvider>()?.QueryService(&SID_STopLevelBrowser)?;
             let background: IDispatch = browser.QueryActiveShellView()?.GetItemObject(SVGIO_BACKGROUND)?;
             let shell: IShellDispatch2 = background.cast::<IShellFolderViewDual>()?.Application()?.cast()?;
-            shell.ShellExecute(&BSTR::from(program.as_str()), &VARIANT::from(arguments.as_str()), &VARIANT::default(), &VARIANT::from("open"), &VARIANT::from(0i32))
+            shell.ShellExecute(&BSTR::from(program.as_str()), &VARIANT::from(arguments.as_str()), &VARIANT::default(), &VARIANT::from("open"), &VARIANT::from(show))
         })();
         CoUninitialize();
         done.map_err(|error| error.message())
@@ -286,18 +445,24 @@ pub fn through_the_shell(program: &str, arguments: &str) -> Result<(), String> {
 /// Starts the guard: Windows' rundll32 running `guard` out of the plugin's own file `library`, as a
 /// program of its own that outlives this one. It has to be outside the game's job: a starter that ends
 /// with the game takes its job's programs with it, the guard among them, before it has done its work
-/// (seen with vicemods6's starter). So it is asked for outside the job; where the job lets no program
-/// out, Windows' shell is asked to start it; and only failing both is it started inside. Says which.
+/// (seen with vicemods6's starter).
 fn start_guard(library: &Path, note: &Path) -> std::io::Result<&'static str> {
     let line = format!("\"{}\",{GUARD_ENTRY} {} {}", library.display(), std::process::id(), note.display());
-    let start = |flags: u32| std::process::Command::new("rundll32.exe").raw_arg(&line).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(flags).spawn().map(drop);
-    if start(NO_WINDOW | OUT_OF_JOB).is_ok() {
+    start_outside("rundll32.exe", &line, NO_WINDOW, 0)
+}
+
+/// Starts `program` with the arguments `line` so that it outlives this one: it is asked for outside the
+/// job the game is in; where the job lets no program out, Windows' shell is asked to start it (with its
+/// window as `show` says); and only failing both is it started inside. Says which.
+pub fn start_outside(program: &str, line: &str, flags: u32, show: i32) -> std::io::Result<&'static str> {
+    let start = |flags: u32| std::process::Command::new(program).raw_arg(line).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(flags).spawn().map(drop);
+    if start(flags | OUT_OF_JOB).is_ok() {
         return Ok("outside the game's job");
     }
-    if through_the_shell("rundll32.exe", &line).is_ok() {
+    if through_the_shell(program, line, show).is_ok() {
         return Ok("by Windows' shell, since the game's job lets no program out");
     }
-    start(NO_WINDOW).map(|()| "inside the game's job, which lets no program out: it ends when that job does")
+    start(flags).map(|()| "inside the game's job, which lets no program out: it ends when that job does")
 }
 
 /// What the guard is told: the id of the program to wait for, then the note's file (to the line's end).
@@ -311,7 +476,8 @@ pub fn guard_line(line: &str) -> Option<(u32, PathBuf)> {
 /// owed then, an app that still plays for the radio that is gone is paused, and its volume given back.
 pub fn guard(pid: u32, note: &Path) {
     // What it did is written beside the note, anew for each game: there is no other trace of it.
-    let said = note.with_file_name(GUARD_SAID);
+    let program = Program::of_note(note);
+    let said = note.with_file_name(program.guard_said());
     let _ = std::fs::write(&said, "");
     let say = |text: &str| {
         use std::io::Write;
@@ -334,9 +500,12 @@ pub fn guard(pid: u32, note: &Path) {
         return;
     }
     say("the program has ended with the app's volume still owed");
+    if program != Program::Spotify {
+        return guard_window(pid, note, &program, &say);
+    }
     // Paused first, so that it does not come up loud on the speakers in the middle of a song.
-    let session = Manager::RequestAsync().and_then(|asked| asked.join()).ok().as_ref().and_then(spotify_of);
-    if levels().iter().any(|level| level.volume <= DOWN)
+    let session = Manager::RequestAsync().and_then(|asked| asked.join()).ok().as_ref().and_then(|manager| program.session(manager));
+    if levels_of(&program).iter().any(|level| level.volume <= DOWN)
         && let Some(session) = session
         && read(&session).is_some_and(|media| media.playing)
         && carry_out(&session, Command::Pause, Can::default())
@@ -348,9 +517,51 @@ pub fn guard(pid: u32, note: &Path) {
         let how = repair(note);
         say(&format!("giving the volume back: {how:?}"));
         if how != Repair::Later {
-            break;
+            return;
         }
         std::thread::sleep(OWED_EVERY);
+    }
+}
+
+/// The guard's work for the window, once program `pid` has ended: it is paused, and turned up again when it
+/// is silent. One that takes no pause (it shows a question of its own) is waited for until it does, or is
+/// closed: nothing of it is heard before that.
+fn guard_window(pid: u32, note: &Path, program: &Program, say: &dyn Fn(&str)) {
+    let manager = controls_of_windows();
+    let (mut known, mut tries, mut asked_at, mut asked) = (Vec::new(), 0, None::<Instant>, 0u32);
+    loop {
+        let Ok(text) = std::fs::read_to_string(note) else {
+            return say("the volume was given back by another");
+        };
+        if taken_over(&text, pid, &runs) {
+            return say("the game was started again and looks after the window itself");
+        }
+        remember(&mut known, &program.pids(), &processes());
+        let how = repair_window(note, program, &known, manager.as_ref());
+        match how {
+            Repair::Plays => {
+                if asked_at.is_none_or(|at| at.elapsed() >= ASK_EVERY) {
+                    (asked_at, asked) = (Some(Instant::now()), asked.saturating_add(1));
+                    let took = manager.as_ref().and_then(|manager| program.session(manager)).is_some_and(|session| carry_out(&session, Command::Pause, Can::default()));
+                    match asked {
+                        1 => say(&format!("the window plays for the radio that is gone: asked to pause{}", if took { "" } else { " (it did not take that)" })),
+                        2 => say("it plays on: it stays silent until it stops or is closed"),
+                        _ => {}
+                    }
+                }
+                std::thread::sleep(QUIET_EVERY);
+            }
+            Repair::Later if tries + 1 < GUARD_TRIES => {
+                tries += 1;
+                std::thread::sleep(OWED_EVERY);
+            }
+            Repair::Later => {
+                // What Windows keeps for the browser was put right in each of those tries.
+                let _ = std::fs::remove_file(note);
+                return say("the window is closed: the browser comes up at its own volume");
+            }
+            Repair::Fine | Repair::Done(..) => return say(&format!("giving the volume back: {how:?}")),
+        }
     }
 }
 
@@ -376,9 +587,13 @@ pub fn repair_alone(note: &Path) -> Repair {
     repair(note)
 }
 
-/// How the app's audio sessions are set right now, one for each; empty while it is closed or has none.
+/// How the Spotify app's audio sessions are set right now, one for each; empty while it is closed or has none.
 pub fn levels() -> Vec<Level> {
-    let pids = app_among(&processes()).map(|(_, all)| all).unwrap_or_default();
+    levels_of(&Program::Spotify)
+}
+
+pub fn levels_of(program: &Program) -> Vec<Level> {
+    let pids = program.pids();
     tap::levels(&|pid| pids.contains(&pid))
 }
 
@@ -413,6 +628,8 @@ struct Seen {
     down: bool,
     /// The listener paused it themselves.
     held_by_listener: bool,
+    /// It is not let go while it plays, however long it takes to stop: the window.
+    waited_for: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -466,7 +683,7 @@ impl Mind {
         if seen.wanted && gone < LEFT_AFTER {
             return vec![Act::TurnDown];
         }
-        if seen.playing && gone < LEFT_AFTER + GIVE_UP {
+        if seen.playing && (seen.waited_for || gone < LEFT_AFTER + GIVE_UP) {
             self.stopped_at = None;
             let mut acts = vec![Act::TurnDown];
             if due(self.paused_at) {
@@ -523,6 +740,8 @@ struct Inner {
 }
 
 pub struct Desktop {
+    /// What it looks after: the Spotify app or the YouTube Music window.
+    program: Program,
     inner: Mutex<Inner>,
     /// The app's first process while its sound is to be taken; 0 otherwise.
     tapped: AtomicU32,
@@ -543,6 +762,15 @@ struct Watch {
     asked_manager_at: Option<Instant>,
     root: u32,
     pids: Vec<u32>,
+    /// The window's processes, those that outlive it for a moment among them: see `remember`.
+    known: Vec<u32>,
+    /// Whether the window gave sound, and when that was looked at.
+    heard: Option<(Instant, bool)>,
+    /// When the window was asked to pause without being held, and the leaving it was last asked for.
+    hushed_at: Option<Instant>,
+    asked_for: Option<Instant>,
+    /// That it plays on all the same was said.
+    plays_on_told: bool,
     looked_at: Option<Instant>,
     read_at: Option<Instant>,
     quieted_at: Option<Instant>,
@@ -552,6 +780,10 @@ struct Watch {
     /// The volume to give back to the app: what the note says.
     owed: Option<Level>,
     owed_at: Option<Instant>,
+    /// Tries to give it back that found the app closed.
+    owed_tries: u32,
+    /// The window was turned down from this level, and when that was last so: see `spare`.
+    spared: Option<(Level, Instant)>,
     /// The app was asked to play: until then a sound session it makes is watched for closely.
     catch_until: Option<Instant>,
     mind: Mind,
@@ -576,10 +808,23 @@ fn asked_told(wanted: bool, calls: (u32, u32)) -> String {
 }
 
 impl Desktop {
-    /// `note` is the file the app's volume is noted in while it is turned down; `volume` the station's own, 0 to 100.
+    /// `note` is the file the app's volume is noted in while it is turned down (its name says which program
+    /// it is: `Program::of_note`); `volume` the station's own, 0 to 100.
     pub fn new(note: PathBuf, volume: u32, log: fn(&str)) -> Desktop {
         let inner = Inner { volume: volume.min(100), ..Inner::default() };
-        Desktop { inner: Mutex::new(inner), tapped: AtomicU32::new(0), session: AtomicU32::new(1.0f32.to_bits()), note, guard: OnceLock::new(), guard_started: AtomicBool::new(false), log }
+        Desktop { program: Program::of_note(&note), inner: Mutex::new(inner), tapped: AtomicU32::new(0), session: AtomicU32::new(1.0f32.to_bits()), note, guard: OnceLock::new(), guard_started: AtomicBool::new(false), log }
+    }
+
+    fn say(&self, line: &str) {
+        (self.log)(&self.program.told(line));
+    }
+
+    pub fn program(&self) -> &Program {
+        &self.program
+    }
+
+    fn is_window(&self) -> bool {
+        self.program != Program::Spotify
     }
 
     /// Names the plugin's own file `library`: when the app is first turned down, Windows is asked to run
@@ -599,7 +844,7 @@ impl Desktop {
     }
 
     pub fn app(&self) -> App {
-        if self.inner().open { App::Open } else { App::Closed }
+        self.program.stands(self.inner().open)
     }
 
     /// The app is turned down just now and its sound goes to the radio.
@@ -607,16 +852,23 @@ impl Desktop {
         self.inner().holding
     }
 
+    /// See `Held::hearing`.
+    pub fn hearing(&self) -> (bool, bool) {
+        self.inner().sound.hearing()
+    }
+
     pub fn now(&self) -> Now {
         let inner = self.inner();
-        let app = if inner.open { App::Open } else { App::Closed };
+        let app = self.program.stands(inner.open);
         let heard = inner.sound.listening();
         let Some(media) = inner.media.as_ref().filter(|media| inner.open && !media.title.is_empty()) else {
             return Now { paused: true, volume: inner.volume, heard, app, ..Now::default() };
         };
         let behind = if inner.taking { CAPTURE_BEHIND_MS + (inner.sound.len() / CHANNELS) as f64 * 1000.0 / RATE as f64 } else { 0.0 };
+        // The window tells the album a moment after the song, or never: it is no part of what the song is.
+        let album = if self.program == Program::Spotify { media.album.as_str() } else { "" };
         Now {
-            uri: format!("app:{} / {} / {}", media.title, media.artist, media.album),
+            uri: format!("app:{} / {} / {album}", media.title, media.artist),
             title: media.title.clone(),
             by: media.artist.clone(),
             episode: false,
@@ -709,7 +961,11 @@ impl Desktop {
         }
         let mut watch = Watch { owed: std::fs::read_to_string(&self.note).ok().map(|text| read_note(&text).unwrap_or(FULL)), ..Watch::default() };
         if watch.owed.is_some() {
-            (self.log)("Spotify: the Spotify app was left turned down the last time: its volume is given back");
+            self.say("Spotify: the Spotify app was left turned down the last time: its volume is given back");
+        }
+        if let (Some(level), true) = (watch.owed, self.is_window()) {
+            // It is ours to give back now: a guard that still waits for the window sees that and goes.
+            let _ = std::fs::write(&self.note, write_note(level));
         }
         while !stop.load(Ordering::SeqCst) {
             self.round(&mut watch);
@@ -725,18 +981,18 @@ impl Desktop {
     /// Takes what the app plays and holds it for the game, until `stop`. On a thread of its own.
     pub fn capture(&self, stop: &AtomicBool) {
         if wasapi::initialize_mta().ok().is_err() {
-            return (self.log)("Spotify: no COM on the capture thread, no sound");
+            return self.say("Spotify: no COM on the capture thread, no sound");
         }
         while !stop.load(Ordering::SeqCst) {
             let pid = self.tapped.load(Ordering::SeqCst);
             if pid != 0 {
                 let keep = || !stop.load(Ordering::SeqCst) && self.tapped.load(Ordering::SeqCst) == pid;
-                let taken = tap::capture(pid, self.log, &keep, &|| self.gain(), &mut |samples| {
+                let taken = tap::capture(pid, &|line| self.say(line), &keep, &|| self.gain(), &mut |samples| {
                     let mut inner = self.inner();
                     if inner.taking { inner.sound.take(samples) } else { inner.sound.clear() }
                 });
                 if let Err(error) = taken {
-                    (self.log)(&format!("Spotify: the capture stopped: {error}"));
+                    self.say(&format!("Spotify: the capture stopped: {error}"));
                     std::thread::sleep(Duration::from_millis(500));
                 }
             }
@@ -774,7 +1030,7 @@ impl Desktop {
                     watch.catch_until = Some(Instant::now() + ASK_EVERY);
                 }
                 if !carry_out(session, command, can) {
-                    (self.log)(&format!("Spotify: the Spotify app did not take {command:?}"));
+                    self.say(&format!("Spotify: the Spotify app did not take {command:?}"));
                 }
             }
             watch.read_at = Some(Instant::now());
@@ -783,27 +1039,38 @@ impl Desktop {
             watch.read_at = Some(Instant::now());
             self.inner().media = None;
         }
-        let seen = {
+        let mut seen = {
             let mut inner = self.inner();
             let playing = inner.media.as_ref().is_some_and(|media| media.playing);
             // Started again from the app itself: a pause of theirs in the game is over.
             if playing && inner.held_at.is_some_and(|at| at.elapsed() >= ASK_EVERY) {
                 inner.held_by_listener = false;
             }
-            Seen { wanted: inner.wanted && watch.root != 0, listening: inner.sound.listening(), own: inner.sound.own(), playing, down: watch.down, held_by_listener: inner.held_by_listener }
+            Seen { wanted: inner.wanted && watch.root != 0, listening: inner.sound.listening(), own: inner.sound.own(), playing, down: watch.down, held_by_listener: inner.held_by_listener, waited_for: self.is_window() }
         };
+        if seen.waited_for && watch.mind.holding && !seen.playing && !(seen.wanted && seen.listening) {
+            seen.playing = self.still_heard(watch);
+        }
         for act in watch.mind.decide(seen, Instant::now()) {
             match act {
                 Act::TurnDown => self.turn_down(watch),
                 Act::Play | Act::Pause => {
-                    let session = session.clone().or_else(|| watch.manager.as_ref().and_then(spotify_of));
+                    let session = session.clone().or_else(|| watch.manager.as_ref().and_then(|manager| self.program.session(manager)));
+                    // A window in which nothing was played yet has nothing to start.
+                    if session.is_none() && self.program != Program::Spotify {
+                        continue;
+                    }
                     watch.catch_until = (act == Act::Play).then(|| Instant::now() + ASK_EVERY);
                     let asked = session.as_ref().is_some_and(|session| carry_out(session, if act == Act::Play { Command::Play } else { Command::Pause }, Can::default()));
+                    watch.read_at = None;
+                    if act == Act::Pause && self.is_window() && std::mem::replace(&mut watch.asked_for, watch.mind.left_at) == watch.mind.left_at {
+                        self.say_it_plays_on(watch);
+                        continue;
+                    }
                     if let (Act::Pause, true, Some(session), Some(left)) = (act, asked, &session, watch.mind.left_at) {
                         self.back_to_where_heard(session, left);
                     }
-                    (self.log)(&format!("Spotify: the Spotify app is {}{}", if act == Act::Play { "started: the station is listened to" } else { "paused: nobody listens to the station" }, if asked { "" } else { " (it did not take that)" }));
-                    watch.read_at = None;
+                    self.say(&format!("Spotify: the Spotify app is {}{}", if act == Act::Play { "started: the station is listened to" } else { "paused: nobody listens to the station" }, if asked { "" } else { " (it did not take that)" }));
                 }
                 Act::GiveBack => self.give_back(watch),
             }
@@ -813,6 +1080,24 @@ impl Desktop {
             self.settle(watch);
         }
         self.tell_flow(watch);
+    }
+
+    /// Whether the window still gives sound, looked at now and then.
+    fn still_heard(&self, watch: &mut Watch) -> bool {
+        match watch.heard {
+            Some((at, heard)) if at.elapsed() < HEAR_EVERY => heard,
+            _ => {
+                let heard = gives_sound(&watch.known);
+                watch.heard = Some((Instant::now(), heard));
+                heard
+            }
+        }
+    }
+
+    fn say_it_plays_on(&self, watch: &mut Watch) {
+        if !std::mem::replace(&mut watch.plays_on_told, true) {
+            self.say("Spotify: the Spotify app plays on although it was asked to pause (it may show a question of its own): it stays silent on the speakers until it stops or is closed");
+        }
     }
 
     /// The app played on for a moment after the listener stopped hearing it, at `left`: it is put back to
@@ -827,9 +1112,9 @@ impl Desktop {
 
     /// Finds the app's processes, or notes that it is closed.
     fn look(&self, watch: &mut Watch) {
-        let (root, pids) = app_among(&processes()).unwrap_or_default();
+        let (root, pids) = self.program.find().unwrap_or_default();
         if root != watch.root {
-            (self.log)(&if root == 0 { "Spotify: the Spotify app is not running on this PC".to_string() } else { format!("Spotify: the Spotify app runs on this PC ({} processes, the first is {root})", pids.len()) });
+            self.say(&if root == 0 { "Spotify: the Spotify app is not running on this PC".to_string() } else { format!("Spotify: the Spotify app runs on this PC ({} processes, the first is {root})", pids.len()) });
             if watch.mind.holding {
                 // It went while it was ours: what it is owed stays noted until it is back.
                 watch.mind = Mind::default();
@@ -837,6 +1122,17 @@ impl Desktop {
             }
         }
         (watch.root, watch.pids) = (root, pids);
+        if self.is_window() {
+            let processes = processes();
+            remember(&mut watch.known, &self.program.pids(), &processes);
+            if let Some(level) = watch.owed {
+                watch.spared = Some((level, Instant::now()));
+            }
+            watch.spared = watch.spared.filter(|(_, at)| at.elapsed() < SPARE_FOR);
+            if let Some((level, _)) = watch.spared {
+                spare(&watch.known, &processes, level);
+            }
+        }
         let mut inner = self.inner();
         inner.open = root != 0;
         if root == 0 {
@@ -850,10 +1146,10 @@ impl Desktop {
             watch.asked_manager_at = Some(Instant::now());
             watch.manager = Manager::RequestAsync().and_then(|asked| asked.join()).ok();
             if watch.manager.is_none() {
-                (self.log)("Spotify: Windows' media controls cannot be had: what the Spotify app plays is not known");
+                self.say("Spotify: Windows' media controls cannot be had: what the Spotify app plays is not known");
             }
         }
-        watch.manager.as_ref().and_then(spotify_of)
+        watch.manager.as_ref().and_then(|manager| self.program.session(manager))
     }
 
     /// Reads what the app plays and, when that changed, its cover.
@@ -862,7 +1158,7 @@ impl Desktop {
         let track = media.as_ref().map(|media| (media.title.clone(), media.artist.clone(), media.album.clone())).unwrap_or_default();
         if track != watch.track {
             if !track.0.is_empty() {
-                (self.log)(&format!("Spotify: {} - {}", track.1, track.0));
+                self.say(&format!("Spotify: {} - {}", track.1, track.0));
             }
             watch.track = track;
             watch.cover_at = Some(Instant::now() + COVER_AGAIN);
@@ -874,7 +1170,7 @@ impl Desktop {
             watch.cover_at = self.inner().cover.is_none().then(|| Instant::now() + COVER_AGAIN);
             if let (Some(why), Some(_), false) = (failed, watch.cover_at, watch.cover_told) {
                 watch.cover_told = true;
-                (self.log)(&format!("Spotify: the Spotify app gives no cover for this one yet ({why})"));
+                self.say(&format!("Spotify: the Spotify app gives no cover for this one yet ({why})"));
             }
         }
         let mut inner = self.inner();
@@ -917,23 +1213,33 @@ impl Desktop {
             };
             self.owe(watch, found);
         }
-        self.turned_down(watch, tap::turn_down(&ours));
+        self.start_the_guard();
+        let down = tap::turn_down(&ours);
+        if let (Some(_), Some(level), true) = (down.filter(|down| down.was.volume > DOWN), watch.owed, self.program != Program::Spotify) {
+            kept::mend(&ytmusic::PROGRAMS, level.volume);
+        }
+        self.turned_down(watch, down);
     }
 
     /// Notes what the app is to be given back, in the file first: a game that ends badly leaves it there.
     fn owe(&self, watch: &mut Watch, found: Level) {
         let level = to_give_back(found, None);
         if std::fs::write(&self.note, write_note(level)).is_err() {
-            (self.log)(&format!("Spotify: the Spotify app's volume could not be noted in {}", self.note.display()));
+            self.say(&format!("Spotify: the Spotify app's volume could not be noted in {}", self.note.display()));
         }
         watch.owed = Some(level);
-        (self.log)(&format!("Spotify: the Spotify app is turned down on the speakers (it was at {:.0}%): its sound goes to the radio", level.volume * 100.0));
+        self.say(&format!("Spotify: the Spotify app is turned down on the speakers (it was at {:.0}%): its sound goes to the radio", level.volume * 100.0));
+        self.start_the_guard();
+    }
+
+    /// Once in the life of this program, when the app is first turned down.
+    fn start_the_guard(&self) {
         if let Some(library) = self.guard.get()
             && !self.guard_started.swap(true, Ordering::SeqCst)
         {
             match start_guard(library, &self.note) {
-                Ok(how) => (self.log)(&format!("Spotify: the guard of the Spotify app's volume is started, {how}; the game runs {}", job().told())),
-                Err(error) => (self.log)(&format!("Spotify: the guard of the Spotify app's volume did not start ({error}): a game that ends badly is mended at its next start")),
+                Ok(how) => self.say(&format!("Spotify: the guard of the Spotify app's volume is started, {how}; the game runs {}", job().told())),
+                Err(error) => self.say(&format!("Spotify: the guard of the Spotify app's volume did not start ({error}): a game that ends badly is mended at its next start")),
             }
         }
     }
@@ -993,12 +1299,33 @@ impl Desktop {
     /// Gives the app the volume it is owed, when it has a session to give it to.
     fn settle(&self, watch: &mut Watch) {
         watch.owed_at = Some(Instant::now());
-        match repair_of(&self.note, &watch.pids) {
-            Repair::Later => {}
-            Repair::Fine => watch.owed = None,
+        let how = if self.is_window() { repair_window(&self.note, &self.program, &watch.known, watch.manager.as_ref()) } else { repair_of(&self.note, &watch.pids) };
+        if how != Repair::Plays {
+            (watch.hushed_at, watch.plays_on_told) = (None, false);
+        }
+        match how {
+            Repair::Plays => {
+                // Let go of before it was silent (its window went, the game ends): asked to pause now and then.
+                if watch.hushed_at.is_some() {
+                    self.say_it_plays_on(watch);
+                }
+                if watch.hushed_at.is_none_or(|at| at.elapsed() >= ASK_EVERY) {
+                    watch.hushed_at = Some(Instant::now());
+                    if let Some(session) = watch.manager.as_ref().and_then(|manager| self.program.session(manager)) {
+                        carry_out(&session, Command::Pause, Can::default());
+                    }
+                }
+            }
+            Repair::Later if self.is_window() && watch.owed_tries >= CLOSED_TRIES => {
+                let _ = std::fs::remove_file(&self.note);
+                (watch.owed, watch.owed_tries) = (None, 0);
+                self.say("Spotify: the Spotify app is closed: nothing is owed to it any more");
+            }
+            Repair::Later => watch.owed_tries += 1,
+            Repair::Fine => (watch.owed, watch.owed_tries) = (None, 0),
             Repair::Done(_, level) => {
-                watch.owed = None;
-                (self.log)(&format!("Spotify: the Spotify app has its volume back ({:.0}%)", level.volume * 100.0));
+                (watch.owed, watch.owed_tries) = (None, 0);
+                self.say(&format!("Spotify: the Spotify app has its volume back ({:.0}%)", level.volume * 100.0));
             }
         }
     }
@@ -1017,14 +1344,14 @@ impl Desktop {
         let asked = (wanted, calls.0 > 0, calls.1 > 0);
         if watch.asked != Some(asked) {
             watch.asked = Some(asked);
-            (self.log)(&asked_told(wanted, calls));
+            self.say(&asked_told(wanted, calls));
         }
         let flow = self.take_flow();
         if flow.asked > 0 {
             watch.calm += 1;
             if flow.dry > 0 || flow.thrown > 0 || watch.calm >= FLOW_CALM {
                 watch.calm = 0;
-                (self.log)(&flow.told());
+                self.say(&flow.told());
             }
         }
     }
@@ -1033,7 +1360,7 @@ impl Desktop {
     fn leave(&self, watch: &mut Watch) {
         if watch.mind.holding {
             let playing = self.inner().media.as_ref().is_some_and(|media| media.playing);
-            if playing && watch.manager.as_ref().and_then(spotify_of).is_some_and(|session| carry_out(&session, Command::Pause, Can::default())) {
+            if playing && watch.manager.as_ref().and_then(|manager| self.program.session(manager)).is_some_and(|session| carry_out(&session, Command::Pause, Can::default())) {
                 std::thread::sleep(SETTLE);
             }
             watch.mind = Mind::default();
@@ -1055,11 +1382,6 @@ impl Drop for Desktop {
     }
 }
 
-/// The Spotify app's part of Windows' media controls.
-fn spotify_of(manager: &Manager) -> Option<Session> {
-    let sessions = manager.GetSessions().ok()?;
-    (0..sessions.Size().ok()?).filter_map(|at| sessions.GetAt(at).ok()).find(|session| session.SourceAppUserModelId().is_ok_and(|id| is_spotify(&id.to_string())))
-}
 
 fn read(session: &Session) -> Option<Media> {
     let info = session.GetPlaybackInfo().ok()?;
@@ -1163,6 +1485,20 @@ mod tests {
     }
 
     #[test]
+    fn a_note_says_by_its_name_whose_volume_it_is_and_the_log_speaks_of_that_program() {
+        let folder = Path::new(r"D:\My Games\plugins\radio");
+        let (spotify, window) = (Program::of_note(&folder.join("spotify-app-volume.txt")), Program::of_note(&folder.join(ytmusic::NOTE)));
+        assert_eq!((&spotify, &window), (&Program::Spotify, &Program::Window(folder.join("ytmusic"))));
+        assert_eq!((spotify.stands(true), window.stands(true), window.stands(false)), (App::Open, App::WindowOpen, App::WindowClosed));
+        let line = "Spotify: the Spotify app has its volume back (100%)";
+        assert_eq!(spotify.told(line), line);
+        assert_eq!(window.told(line), "YouTube Music: the YouTube Music window has its volume back (100%)");
+        assert_ne!(spotify.guard_said(), window.guard_said());
+        // No browser keeps such a folder: it does not run, and has nothing to be turned down.
+        assert_eq!((window.find(), levels_of(&window)), (None, Vec::new()));
+    }
+
+    #[test]
     fn the_note_reads_back_and_says_what_to_give_back() {
         let level = Level { volume: 0.62, muted: true };
         assert_eq!(read_note(&write_note(level)), Some(level));
@@ -1231,7 +1567,7 @@ mod tests {
         assert!(app.inner().commands.is_empty());
     }
 
-    const TUNED: Seen = Seen { wanted: true, listening: true, own: true, playing: false, down: false, held_by_listener: false };
+    const TUNED: Seen = Seen { wanted: true, listening: true, own: true, playing: false, down: false, held_by_listener: false, waited_for: false };
 
     #[test]
     fn tuning_in_turns_the_app_down_first_and_then_starts_it_once() {
@@ -1285,6 +1621,86 @@ mod tests {
         assert_eq!(mind.decide(away, at(4_700)), [Act::TurnDown, Act::Pause]);
         assert_eq!(mind.decide(away, at(5_600)), [Act::TurnDown]);
         assert_eq!(mind.decide(away, at(6_100)), [Act::GiveBack]);
+    }
+
+    #[test]
+    fn a_window_that_takes_no_pause_is_never_turned_up_while_it_plays() {
+        let (mut mind, start) = (Mind::default(), Instant::now());
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let playing = Seen { down: true, playing: true, waited_for: true, ..TUNED };
+        let away = Seen { listening: false, own: false, ..playing };
+        mind.decide(playing, at(0));
+        // Its close button was pressed: a question is up and it plays on. An hour of that: asked to pause every
+        // few seconds, and turned down in every round.
+        let mut asked = 0;
+        for ms in (40..3_600_000).step_by(40) {
+            let acts = mind.decide(away, at(ms));
+            assert!(acts.contains(&Act::TurnDown) && !acts.contains(&Act::GiveBack) && !acts.contains(&Act::Play), "{ms}: {acts:?}");
+            asked += usize::from(acts.contains(&Act::Pause));
+        }
+        assert!((1_150..=1_200).contains(&asked), "{asked}");
+        // A gap in its sound shorter than its last sound may take is not the end of it.
+        let silent = Seen { playing: false, ..away };
+        assert_eq!(mind.decide(silent, at(3_600_100)), [Act::TurnDown]);
+        assert!(!mind.decide(away, at(3_600_300)).contains(&Act::GiveBack));
+        assert_eq!(mind.decide(silent, at(3_600_600)), [Act::TurnDown]);
+        // The question was answered and the pause taken: its volume is its own again.
+        assert_eq!(mind.decide(silent, at(3_601_100)), [Act::GiveBack]);
+        assert!(!mind.holding);
+        // Back in the car with the question still up: it goes to the radio as before.
+        mind.decide(playing, at(3_602_000));
+        mind.decide(away, at(3_602_100));
+        mind.decide(away, at(3_612_000));
+        assert_eq!(mind.decide(playing, at(3_613_000)), [Act::TurnDown]);
+    }
+
+    #[test]
+    fn silence_is_only_what_lasts() {
+        let looks = std::cell::Cell::new(0);
+        let sounds_at = |look: i32| {
+            looks.set(0);
+            let sounds = || {
+                looks.set(looks.get() + 1);
+                looks.get() == look
+            };
+            stays_silent(&sounds, Duration::from_millis(100))
+        };
+        // Sounding at once, or again after a gap: not silent.
+        assert!(!sounds_at(1) && !sounds_at(3));
+        assert!(sounds_at(0));
+        assert!(looks.get() >= 2);
+        // Processes that are not there give no sound.
+        assert!(!gives_sound(&[]));
+    }
+
+    #[test]
+    fn a_window_closed_during_a_song_is_not_taken_for_the_listeners_own_browser() {
+        let all = [process(100, 900, "msedge.exe"), process(110, 100, "msedge.exe"), process(200, 50, "msedge.exe"), process(210, 200, "msedge.exe"), process(220, 200, "msedge.exe"), process(300, 1, "explorer.exe")];
+        let mut known = Vec::new();
+        remember(&mut known, &[200, 210, 220], &all);
+        assert_eq!(known, [200, 210, 220]);
+        // Its first process went and with it the way to find them; the one that makes the sound is still there.
+        let left: Vec<_> = all.iter().filter(|(id, ..)| ![200, 210].contains(id)).cloned().collect();
+        remember(&mut known, &[], &left);
+        assert_eq!(known, [220]);
+        assert_eq!(ytmusic::others(&known, &left), [100, 110]);
+        // Opened again: the new ones and what is left of the old; and a number given to another program is not one.
+        remember(&mut known, &[400, 410], &left);
+        assert_eq!(known, [220, 400, 410]);
+        let mut known = vec![300, 999];
+        remember(&mut known, &[], &all);
+        assert!(known.is_empty());
+    }
+
+    #[test]
+    fn a_guard_leaves_the_window_to_a_game_that_was_started_again() {
+        let note = write_note(FULL);
+        let me = std::process::id();
+        assert_eq!((owed_by(&note), read_note(&note)), (Some(me), Some(FULL)));
+        assert!(runs(me));
+        // The note of the game it waited for, one of a game that has ended too, and one from before notes said so.
+        assert!(!taken_over(&note, me, &|_| true) && !taken_over(&note, 7, &|_| false) && !taken_over("volume = 1", 7, &|_| true));
+        assert!(taken_over(&note, 7, &|pid| pid == me));
     }
 
     #[test]

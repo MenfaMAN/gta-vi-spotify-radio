@@ -121,6 +121,7 @@ pub fn paint(canvas: &mut Canvas, fonts: &Fonts, view: &View, accent: Color) {
     let nothing = match view.needs {
         Needs::Login => Some("Your devices show here once the library is connected in Settings"),
         Needs::Again => Some("Log in once more in Settings to see and switch your devices"),
+        Needs::Window => Some(crate::ytmusic::IN_ITS_WINDOW),
         Needs::Nothing if !view.devices_known => Some("Loading..."),
         Needs::Nothing if view.devices.is_empty() => Some("Spotify lists no device right now: open Spotify on one"),
         Needs::Nothing => None,

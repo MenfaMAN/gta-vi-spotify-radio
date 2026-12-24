@@ -28,6 +28,8 @@ pub const BUTTONS: usize = 2;
 pub const SEARCH: usize = 5;
 /// The kinds as they stand along the top.
 pub const ORDER: [usize; TABS.len()] = [HOME, SEARCH, PLAYLISTS, PODCASTS, ALBUMS, SETTINGS];
+/// Those of a source that has no library to browse (the YouTube Music window): what plays, and the settings.
+pub const NO_LIBRARY: [usize; 2] = [HOME, SETTINGS];
 
 /// A part of Home: the tiles at its top (they have no title), or a titled row of covers.
 #[derive(Debug, Clone, PartialEq)]
@@ -152,6 +154,10 @@ pub struct Browser {
     pub devices: usize,
     /// On the row of kinds along the top, on the kind in view: only the D-pad comes here (see `grid`).
     pub tabs: bool,
+    /// On the settings' page "Is it working?" or the chip that opens it: see `check`.
+    pub check: crate::check::At,
+    /// The kinds there are, as they stand along the top: `ORDER`, or `NO_LIBRARY`.
+    pub kinds: &'static [usize],
 }
 
 /// Where the listener is in the panel, to come back to: see `grid` and `stay`.
@@ -169,11 +175,12 @@ pub struct Place {
     pub detail: Option<(usize, usize, Option<usize>)>,
     /// In the search: the cell of the strip, whether down in what was found, and on which of it.
     pub search: (usize, bool, usize),
+    pub check: crate::check::At,
 }
 
 impl Default for Browser {
     fn default() -> Browser {
-        Browser { tab: 0, on_now: true, at: [0; TABS.len()], first_row: [0; TABS.len()], detail: None, setting: 0, settings: 0, search: Default::default(), chip: None, device: None, devices: 0, tabs: false }
+        Browser { tab: 0, on_now: true, at: [0; TABS.len()], first_row: [0; TABS.len()], detail: None, setting: 0, settings: 0, search: Default::default(), chip: None, device: None, devices: 0, tabs: false, check: Default::default(), kinds: &ORDER }
     }
 }
 
@@ -183,11 +190,25 @@ impl Browser {
         Browser { tab, settings, ..Browser::default() }
     }
 
+    /// Shows only `kinds` from now on. Whoever is on, or in, one that is no more there is on the first.
+    pub fn only(&mut self, kinds: &'static [usize]) {
+        if self.kinds == kinds {
+            return;
+        }
+        self.kinds = kinds;
+        if !kinds.contains(&self.tab) {
+            self.tab = kinds[0];
+            (self.on_now, self.tabs) = (false, true);
+        }
+        (self.detail, self.chip, self.device) = (None, None, None);
+    }
+
     /// The radio menu was opened: the listener is on what is playing again, so that the button that takes
     /// pauses, as it always did. Where they were in the library is kept.
     pub fn rest(&mut self, library: &Library) {
         self.on_now = true;
         (self.chip, self.device, self.tabs) = (None, None, false);
+        self.check = Default::default();
         if self.tab == HOME {
             home(library);
         } else if let Some(source) = self.source() {
@@ -200,6 +221,7 @@ impl Browser {
     pub fn look(&mut self) {
         (self.at, self.first_row, self.setting) = Default::default();
         (self.chip, self.device, self.detail) = (None, None, None);
+        self.check = Default::default();
         (self.on_now, self.tabs) = (false, true);
         self.search.in_results = false;
     }
@@ -269,13 +291,14 @@ impl Browser {
     /// Where the listener is, to come back to with `return_to`.
     pub fn place(&self) -> Place {
         let search = (self.search.cell, self.search.in_results, self.search.at);
-        Place { tab: self.tab, on_now: self.on_now, tabs: self.tabs, chip: self.chip, device: self.device, at: self.at, first_row: self.first_row, setting: self.setting, detail: self.detail.as_ref().map(|detail| (detail.at, detail.first, detail.button)), search }
+        Place { tab: self.tab, on_now: self.on_now, tabs: self.tabs, chip: self.chip, device: self.device, at: self.at, first_row: self.first_row, setting: self.setting, detail: self.detail.as_ref().map(|detail| (detail.at, detail.first, detail.button)), search, check: self.check }
     }
 
     /// Back to where the listener was. What is opened stays opened: only the place in it is put back.
     pub fn return_to(&mut self, place: &Place) {
         (self.tab, self.on_now, self.tabs, self.chip, self.device) = (place.tab, place.on_now, place.tabs, place.chip, place.device);
         (self.at, self.first_row, self.setting) = (place.at, place.first_row, place.setting);
+        self.check = place.check;
         (self.search.cell, self.search.in_results, self.search.at) = place.search;
         if let (Some(detail), Some((at, first, button))) = (&mut self.detail, place.detail) {
             (detail.at, detail.first, detail.button) = (at, first, button);

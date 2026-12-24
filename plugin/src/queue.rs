@@ -73,6 +73,7 @@ pub fn paint_strip(canvas: &mut Canvas, fonts: &Fonts, covers: &Covers, view: &V
     let lines = match view.needs {
         Needs::Login => Some(["The queue needs your library:", "connect it in Settings"]),
         Needs::Again => Some(["The queue needs a newer login:", "log in once more in Settings"]),
+        Needs::Window => Some(["YouTube Music keeps its queue", "in its own window"]),
         Needs::Nothing => None,
     };
     if let Some(lines) = lines {

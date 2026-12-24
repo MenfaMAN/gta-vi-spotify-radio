@@ -10,7 +10,8 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-use windows::Win32::Media::Audio::{DEVICE_STATE_ACTIVE, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator, eRender};
+use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
+use windows::Win32::Media::Audio::{AudioSessionStateActive, DEVICE_STATE_ACTIVE, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator, eRender};
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
 use windows::core::{GUID, Interface};
 
@@ -26,6 +27,9 @@ pub const READY: usize = RATE as usize * 15 / 100;
 pub const HELD_MOST: usize = RATE as usize * 6 / 10;
 /// The game asked within this: someone is listening.
 pub const LISTENING: Duration = Duration::from_millis(400);
+/// Samples up to this are silence; a pause within a song is shorter than `SOUNDED`.
+const SILENCE: u16 = 8;
+const SOUNDED: Duration = Duration::from_secs(2);
 
 /// How the sound flowed to the game since this was last written to the log.
 #[derive(Debug, Default, PartialEq)]
@@ -61,6 +65,8 @@ pub struct Held {
     filled_at: Option<Instant>,
     /// When the listener's own radio last asked.
     own_at: Option<Instant>,
+    /// When that was last given something that is not silence.
+    sounded_at: Option<Instant>,
     flow: Flow,
     /// Times the game asked at all since this was last read, and how many of them for the listener's
     /// own radio: counted whether or not there was sound to give.
@@ -71,6 +77,13 @@ impl Held {
     /// The game wants `out.len() / 2` frames now, for the listener's `own` radio or for another one near
     /// them. Never waits: what is not ready is silence.
     pub fn fill(&mut self, out: &mut [i16], own: bool) {
+        self.give(out, own);
+        if own && out.iter().any(|sample| sample.unsigned_abs() > SILENCE) {
+            self.sounded_at = Some(Instant::now());
+        }
+    }
+
+    fn give(&mut self, out: &mut [i16], own: bool) {
         let now = Instant::now();
         self.filled_at = Some(now);
         self.calls.0 = self.calls.0.saturating_add(1);
@@ -133,6 +146,12 @@ impl Held {
         self.own_at.is_some_and(|at| at.elapsed() < LISTENING)
     }
 
+    /// Whether the listener's own radio asks for sound now, and whether it was given some within the last
+    /// moments that is more than silence.
+    pub fn hearing(&self) -> (bool, bool) {
+        (self.own(), self.sounded_at.is_some_and(|at| at.elapsed() < SOUNDED))
+    }
+
     /// Lets go of what is held: the flow starts over once enough is held again.
     pub fn clear(&mut self) {
         self.queue.clear();
@@ -165,7 +184,7 @@ pub fn to_i16(sample: f32) -> i16 {
 
 /// Takes what process `pid` and the processes it started play, as 48 kHz stereo, while `keep` says so. On
 /// a thread of its own, with COM started on it. Each lot is multiplied by `gain` and handed to `take`.
-pub fn capture(pid: u32, log: fn(&str), keep: &dyn Fn() -> bool, gain: &dyn Fn() -> f32, take: &mut dyn FnMut(&[i16])) -> Result<(), Box<dyn std::error::Error>> {
+pub fn capture(pid: u32, log: &dyn Fn(&str), keep: &dyn Fn() -> bool, gain: &dyn Fn() -> f32, take: &mut dyn FnMut(&[i16])) -> Result<(), Box<dyn std::error::Error>> {
     let format = wasapi::WaveFormat::new(32, 32, wasapi::SampleType::Float, RATE as usize, CHANNELS, None);
     let mut client = wasapi::AudioClient::new_application_loopback_client(pid, true)?;
     client.initialize_client(&format, wasapi::Direction::Capture, wasapi::StreamMode::EventsShared { autoconvert: true, buffer_duration_hns: 0 }, None)?;
@@ -227,6 +246,32 @@ fn sessions(ours: &dyn Fn(u32) -> bool) -> Vec<ISimpleAudioVolume> {
                     found.push(volume);
                 }
             }
+        }
+    }
+    found
+}
+
+/// What a program's audio sessions do right now, on every output.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Sounding {
+    /// It has a session that is running, be it with silence.
+    pub running: bool,
+    /// The loudest sample of the last moment, 0 to 1, as the program gave it to Windows: the volume its session is
+    /// set to does not count (measured: the same at 1.0 and at `QUIET`).
+    pub peak: f32,
+}
+
+/// The loudest sample of the last moment of the programs `ours`, 0 to 1, whatever volume they are set to.
+pub fn peak(ours: &dyn Fn(u32) -> bool) -> f32 {
+    sounding(ours).peak
+}
+
+pub fn sounding(ours: &dyn Fn(u32) -> bool) -> Sounding {
+    let mut found = Sounding::default();
+    for session in sessions(ours) {
+        unsafe {
+            found.running |= session.cast::<IAudioSessionControl2>().and_then(|session| session.GetState()).is_ok_and(|state| state == AudioSessionStateActive);
+            found.peak = found.peak.max(session.cast::<IAudioMeterInformation>().and_then(|meter| meter.GetPeakValue()).unwrap_or(0.0));
         }
     }
     found
@@ -346,6 +391,22 @@ mod tests {
         assert_eq!((held.listening(), held.own()), (true, true));
         let flow = Flow { asked: 1800, held: (9600, 19200), dry: 2, thrown: 48_000 };
         assert_eq!(flow.told(), "Spotify: sound: asked for 1800 times, 100 to 200 ms held, ran dry 2 times, 500 ms thrown away");
+    }
+
+    #[test]
+    fn sound_counts_as_heard_when_the_own_radio_was_given_more_than_silence() {
+        let mut out = [0i16; 8];
+        for (sample, own, heard) in [(0i16, true, (true, false)), (8, true, (true, false)), (900, false, (false, false)), (900, true, (true, true)), (-900, true, (true, true))] {
+            let mut held = Held::default();
+            assert_eq!(held.hearing(), (false, false));
+            held.queue.extend(std::iter::repeat_n(sample, READY * CHANNELS));
+            held.fill(&mut out, own);
+            assert_eq!(held.hearing(), heard, "{sample} {own}");
+        }
+        // Asked for with nothing there yet: silence.
+        let mut held = Held::default();
+        held.fill(&mut out, true);
+        assert_eq!(held.hearing(), (true, false));
     }
 
     #[test]

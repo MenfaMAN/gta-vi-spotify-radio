@@ -6,7 +6,7 @@ have read it and accept it.
 ## Unofficial
 
 The mod is a hobby project by independent authors. It is **not** made, approved, sponsored or supported
-by Spotify, Rockstar Games, Take-Two Interactive, Microsoft, VODKA, VISE or anyone else whose product it
+by Spotify, Google, YouTube, Rockstar Games, Take-Two Interactive, Microsoft, VODKA, VISE or anyone else whose product it
 works with or names. Their names and marks are used only to say what the mod works with, and belong to
 their owners.
 
@@ -30,6 +30,13 @@ You decide to install and use the mod, and you alone answer for that decision:
   audio into another program or building a player like this one. Using the mod may break those terms,
   and Spotify may revoke your key or app or act on your account. Read their terms and decide for
   yourself.
+- **YouTube Music, if you choose it.** The mod opens YouTube Music's own page in a browser window on your
+  PC and passes what it plays on to the game's radio on the same PC. YouTube's Terms of Service allow
+  personal, non-commercial listening and do not name this; moving the sound into a game may break them.
+  The account you sign in with, if you do, is your own risk. The mod uses no YouTube API, sees no login,
+  downloads and saves nothing, and leaves the ads as they are.
+- **Streaming and recording.** Showing gameplay with music on to others is your own matter with the
+  services and the owners of the music.
 - **Your game.** The game is not part of this project, is not provided or linked here, and nothing in
   it tells you how to get it. Use the mod only with a copy you are entitled to use. Modifying a game
   may break its licence agreement or the rules of the service it runs on. Single player only: never

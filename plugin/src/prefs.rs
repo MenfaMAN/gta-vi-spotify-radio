@@ -23,8 +23,12 @@ pub const ACCENTS: [(&str, Color); 6] = [
 pub const WORDS: [(&str, bool, bool); 4] = [("Podcasts", true, false), ("Podcasts and songs", true, true), ("Songs", false, true), ("Off", false, false)];
 /// The listener is in the panel: for how many seconds without a press it stays, or until it is closed.
 pub const STAYS: [(&str, Option<u64>); 4] = [("5 s", Some(5)), ("10 s", Some(10)), ("20 s", Some(20)), ("Until closed", None)];
+/// Where the station's music comes from: Spotify (the own player, or the app on this PC), or the YouTube
+/// Music window (`ytmusic`).
+pub const SOURCES: [&str; 2] = ["Spotify", "YouTube Music"];
+pub const WINDOW: usize = 1;
 /// The rows of the page that are settings, in order (the account's rows come before them).
-pub const ROWS: usize = 5;
+pub const ROWS: usize = 6;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Prefs {
@@ -35,6 +39,8 @@ pub struct Prefs {
     pub accent: usize,
     /// Which of `STAYS`.
     pub stay: usize,
+    /// Which of `SOURCES`.
+    pub source: usize,
 }
 
 /// One row of the page: what it is called, what it is set to, and what it is for.
@@ -52,7 +58,7 @@ impl Prefs {
     pub fn first(subtitles: bool, gain: f32) -> Prefs {
         let boost = (0..BOOSTS.len()).min_by(|a, b| (BOOSTS[*a].1 - gain).abs().total_cmp(&(BOOSTS[*b].1 - gain).abs())).unwrap_or(0);
         // Songs' lyrics are off until asked for.
-        Prefs { words: if subtitles { 0 } else { WORDS.len() - 1 }, boost, glass: 2, accent: 0, stay: 1 }
+        Prefs { words: if subtitles { 0 } else { WORDS.len() - 1 }, boost, glass: 2, accent: 0, stay: 1, source: 0 }
     }
 
     /// What the listener set, from `file`; what it does not say stays as in `first`.
@@ -71,6 +77,7 @@ impl Prefs {
                 "glass" => prefs.glass = among(&GLASS.map(|(name, _)| name)).unwrap_or(prefs.glass),
                 "accent" => prefs.accent = among(&ACCENTS.map(|(name, _)| name)).unwrap_or(prefs.accent),
                 "stay" => prefs.stay = among(&STAYS.map(|(name, _)| name)).unwrap_or(prefs.stay),
+                "source" => prefs.source = source(value).unwrap_or(prefs.source),
                 _ => {}
             }
         }
@@ -79,24 +86,27 @@ impl Prefs {
 
     pub fn save(&self, file: &Path) -> bool {
         let text = format!(
-            "subtitles = {}\nboost = {}\nglass = {}\naccent = {}\nstay = {}\n",
+            "subtitles = {}\nboost = {}\nglass = {}\naccent = {}\nstay = {}\nsource = {}\n",
             WORDS[self.words].0,
             BOOSTS[self.boost].0,
             GLASS[self.glass].0,
             ACCENTS[self.accent].0,
-            STAYS[self.stay].0
+            STAYS[self.stay].0,
+            SOURCES[self.source]
         );
         std::fs::write(file, text).is_ok()
     }
 
     pub fn rows(&self) -> [Row; ROWS] {
         let row = |title, value, about| Row { title, value, about, colours: false };
+        let boost = if self.window() { "Makes the music louder beside the game's own stations." } else { "Spotify plays quieter than the game's own stations: this makes up for it." };
         [
             row("Subtitles", WORDS[self.words].0, "Podcast episodes you have a subtitle file for. With songs: their lyrics in time, asked of lrclib.net by title and artist."),
-            row("Volume boost", BOOSTS[self.boost].0, "Spotify plays quieter than the game's own stations: this makes up for it."),
+            row("Volume boost", BOOSTS[self.boost].0, boost),
             row("Panel", GLASS[self.glass].0, "How much of the game shows through this panel."),
             Row { title: "Colour", value: ACCENTS[self.accent].0, about: "The colour of what is chosen, playing or switched on.", colours: true },
             row("Closes by itself", STAYS[self.stay].0, "With a keyboard: how long this panel stays without a press. On a controller it stays while you hold Left."),
+            row("Music from", SOURCES[self.source], "Spotify, or what a YouTube Music window on this PC plays: no library here for that one, its songs are picked in its window."),
         ]
     }
 
@@ -108,6 +118,7 @@ impl Prefs {
             2 => self.glass = (self.glass + 1) % GLASS.len(),
             3 => self.accent = (self.accent + 1) % ACCENTS.len(),
             4 => self.stay = (self.stay + 1) % STAYS.len(),
+            5 => self.source = (self.source + 1) % SOURCES.len(),
             _ => return None,
         }
         let rows = self.rows();
@@ -136,10 +147,21 @@ impl Prefs {
         ACCENTS[self.accent].1
     }
 
+    /// The music comes from the YouTube Music window.
+    pub fn window(&self) -> bool {
+        self.source == WINDOW
+    }
+
     /// For how many seconds without a press the panel stays; None: until closed.
     pub fn stay(&self) -> Option<u64> {
         STAYS[self.stay].1
     }
+}
+
+/// Which of `SOURCES` a settings file names, however it is written: `YouTube Music`, `youtube_music`.
+pub fn source(name: &str) -> Option<usize> {
+    let bare = |name: &str| name.chars().filter(|letter| letter.is_ascii_alphanumeric()).collect::<String>().to_ascii_lowercase();
+    SOURCES.iter().position(|known| bare(known) == bare(name))
 }
 
 #[cfg(test)]
@@ -149,7 +171,7 @@ mod tests {
     #[test]
     fn what_was_set_is_kept_and_read_back_and_a_spoilt_file_changes_nothing() {
         let first = Prefs::first(true, 3.0);
-        assert_eq!(first, Prefs { words: 0, boost: 1, glass: 2, accent: 0, stay: 1 });
+        assert_eq!(first, Prefs { words: 0, boost: 1, glass: 2, accent: 0, stay: 1, source: 0 });
         assert_eq!((first.stay(), Prefs { stay: 3, ..first }.stay()), (Some(10), None));
         assert!(first.episodes() && !first.songs());
         let off = Prefs::first(false, 3.0);
@@ -163,7 +185,8 @@ mod tests {
             assert!(prefs.step(row).is_some());
         }
         assert_eq!(prefs.step(ROWS), None);
-        assert_eq!(prefs, Prefs { words: 1, boost: 2, glass: 3, accent: 1, stay: 2 });
+        assert_eq!(prefs, Prefs { words: 1, boost: 2, glass: 3, accent: 1, stay: 2, source: 1 });
+        assert!(prefs.window() && !first.window());
         assert!(prefs.episodes() && prefs.songs());
         assert!(prefs.save(&file));
         assert_eq!(Prefs::load(&file, first), prefs);
@@ -179,6 +202,12 @@ mod tests {
         assert_eq!(Prefs::load(&file, first).words, 2);
         std::fs::write(&file, "subtitles = Podcasts and songs\n").unwrap();
         assert_eq!(Prefs::load(&file, first).words, 1);
+        // A file from before there was a choice leaves it at Spotify; a source we do not know changes nothing.
+        assert_eq!(Prefs::load(&file, first).source, 0);
+        for (text, is) in [("source = YouTube Music\n", 1), ("source = youtube_music\n", 1), ("source = spotify\n", 0), ("source = SoundCloud\n", 0)] {
+            std::fs::write(&file, text).unwrap();
+            assert_eq!(Prefs::load(&file, first).source, is, "{text}");
+        }
         let _ = std::fs::remove_file(&file);
     }
 
@@ -192,6 +221,7 @@ mod tests {
         }
         assert_eq!(prefs.accent, 0);
         assert_eq!(prefs.step(4).as_deref(), Some("Closes by itself: 20 s"));
+        assert_eq!((prefs.step(5).as_deref(), prefs.step(5).as_deref()), (Some("Music from: YouTube Music"), Some("Music from: Spotify")));
         assert!(prefs.rows().iter().all(|row| row.about.ends_with('.')) && prefs.rows()[3].colours);
     }
 }

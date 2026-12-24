@@ -153,11 +153,16 @@ pub enum Ears {
 }
 
 pub fn look() -> Ears {
-    match wardrobe().and_then(|(_, things)| pick(&things)) {
+    known().unwrap_or(Ears::Without)
+}
+
+/// The same; None when the wardrobe cannot be read, which says nothing of what is owned.
+pub fn known() -> Option<Ears> {
+    wardrobe().map(|(_, things)| match pick(&things) {
         None => Ears::Without,
         Some(pair) if pair.worn() => Ears::On,
         Some(_) => Ears::Off,
-    }
+    })
 }
 
 /// A pair on its way to the player's ears.

@@ -51,6 +51,8 @@ pub struct Library {
     not_started: Mutex<Vec<String>>,
     /// Goes up whenever a list changed, so that what is shown can follow.
     version: AtomicU32,
+    /// The source has no library that other programs can read (the YouTube Music window).
+    none: bool,
     log: fn(&str),
 }
 
@@ -62,7 +64,7 @@ impl Library {
             Some(api) => format!("Spotify: the library of {} can be read{}", api.user(), if api.may_play() { "" } else { "; a song picked from a playlist plays alone until spauth login is run again" }),
             None => format!("Spotify: no library login in {} (spauth login makes it): nothing to choose from", file.display()),
         });
-        Library { api: Mutex::new(api.map(Arc::new)), lists: Mutex::default(), jobs: Mutex::default(), not_started: Mutex::default(), version: AtomicU32::new(0), log }
+        Library { api: Mutex::new(api.map(Arc::new)), lists: Mutex::default(), jobs: Mutex::default(), not_started: Mutex::default(), version: AtomicU32::new(0), none: false, log }
     }
 
     /// The login, for those who ask Spotify other things than lists.
@@ -94,6 +96,14 @@ impl Library {
 
     pub fn version(&self) -> u32 {
         self.version.load(Ordering::Relaxed)
+    }
+
+    /// Whether Spotify answered when it was last asked for one of the listener's own lists; None until it was.
+    pub fn answered(&self) -> Option<bool> {
+        let lists = self.lists();
+        let own = [Source::Playlists, Source::Shows, Source::Albums, Source::Recent];
+        let asked = own.iter().filter_map(|source| lists.get(source)).filter(|listing| listing.done && listing.fetched_at.is_some());
+        asked.max_by_key(|listing| listing.fetched_at).map(|listing| listing.failed.is_none())
     }
 
     /// What was played lately, as far as it is known: asked of Spotify only when the listener agreed to
@@ -264,12 +274,45 @@ impl Library {
         }
     }
 
+    /// The library of a source that gives other programs none: always empty.
+    pub fn none() -> Library {
+        Library { none: true, ..Library::with(&[]) }
+    }
+
+    /// What the phone says where a library that is not connected would be, and what to do about it.
+    pub fn why_not(&self) -> (&'static str, &'static str) {
+        if self.none { ("YouTube Music has no library here", "Pick your music in its window on the PC") } else { ("Your library is not connected", "The radio menu's Settings lead you through it") }
+    }
+
     /// A library with these lists and no Spotify behind it, for tests and previews.
     pub fn with(lists: &[(Source, Vec<Entry>)]) -> Library {
-        let library = Library { api: Mutex::new(None), lists: Mutex::default(), jobs: Mutex::default(), not_started: Mutex::default(), version: AtomicU32::new(0), log: |_| {} };
+        let library = Library { api: Mutex::new(None), lists: Mutex::default(), jobs: Mutex::default(), not_started: Mutex::default(), version: AtomicU32::new(0), none: false, log: |_| {} };
         for (source, rows) in lists {
             library.set(source, Listing { rows: rows.clone(), done: true, failed: None, fetched_at: Some(Instant::now()) });
         }
         library
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spotify_answered_only_when_a_list_of_the_listeners_came_and_the_last_one_counts() {
+        let library = Library::with(&[]);
+        assert_eq!(library.answered(), None);
+        let start = Instant::now();
+        let came = |after: u64, failed: Option<&str>, done: bool| Listing { rows: Vec::new(), done, failed: failed.map(str::to_string), fetched_at: Some(start + Duration::from_secs(after)) };
+        // Someone's playlist that Spotify does not list says nothing of the login; nor does a list still coming.
+        library.set(&Source::Tracks("spotify:playlist:1".into()), came(1, Some("404"), true));
+        library.set(&Source::Playlists, came(1, None, false));
+        assert_eq!(library.answered(), None);
+        library.set(&Source::Playlists, came(1, None, true));
+        assert_eq!(library.answered(), Some(true));
+        library.set(&Source::Albums, came(2, Some("no answer"), true));
+        assert_eq!(library.answered(), Some(false));
+        library.set(&Source::Shows, came(3, None, true));
+        assert_eq!(library.answered(), Some(true));
     }
 }

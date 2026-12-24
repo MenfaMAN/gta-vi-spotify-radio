@@ -1,6 +1,7 @@
 //! Where the station's sound comes from: Spotify's own player run beside the game (`soloist`), which the
-//! listener sets up once, or, until they have, the Spotify app on this PC (`desktop`). The rest of the
-//! station asks here and does not care which.
+//! listener sets up once, or, until they have, the Spotify app on this PC (`desktop`); or, when the
+//! listener chose YouTube Music on the Settings page, that service's window (`ytmusic`), taken as the app
+//! is. The rest of the station asks here and does not care which.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -27,11 +28,34 @@ pub struct Sound {
     /// None when the settings file says the app is not to be used.
     app: Option<Arc<Desktop>>,
     from_app: AtomicBool,
+    /// The YouTube Music window's side; and whether the listener chose it.
+    window: Option<Arc<Desktop>>,
+    from_window: AtomicBool,
 }
 
 impl Sound {
     pub fn new(own: Arc<Soloist>, app: Option<Arc<Desktop>>) -> Sound {
-        Sound { own, app, from_app: AtomicBool::new(false) }
+        Sound { own, app, from_app: AtomicBool::new(false), window: None, from_window: AtomicBool::new(false) }
+    }
+
+    /// The same with the YouTube Music window to choose as well.
+    pub fn and_window(self, window: Arc<Desktop>) -> Sound {
+        Sound { window: Some(window), ..self }
+    }
+
+    /// The listener chose the YouTube Music window for the source, or Spotify again: from `choose` on.
+    pub fn take_window(&self, on: bool) {
+        self.from_window.store(on && self.window.is_some(), Ordering::Relaxed);
+    }
+
+    /// The sound is the YouTube Music window's: nothing of Spotify is started or asked then.
+    pub fn is_window(&self) -> bool {
+        self.from_window.load(Ordering::Relaxed)
+    }
+
+    /// The window's side, chosen or not.
+    pub fn window_itself(&self) -> Option<&Arc<Desktop>> {
+        self.window.as_ref()
     }
 
     /// The own player is not started at all (the demo with sound): the app serves from the first moment.
@@ -47,7 +71,11 @@ impl Sound {
     /// Chooses where the sound comes from, as the own player stands now. Asked now and then, never by the
     /// game's audio. Gives whether it is the app.
     pub fn choose(&self) -> bool {
-        let from = from_app(self.app.is_some(), &self.own.link(), self.from_app.load(Ordering::Relaxed));
+        let window = self.is_window();
+        if let Some(side) = &self.window {
+            side.want(window);
+        }
+        let from = !window && from_app(self.app.is_some(), &self.own.link(), self.from_app.load(Ordering::Relaxed));
         self.from_app.store(from, Ordering::Relaxed);
         if let Some(app) = &self.app {
             app.want(from);
@@ -60,8 +88,11 @@ impl Sound {
         self.app.as_ref()
     }
 
-    /// The app, while the sound is taken from it.
+    /// The app, or the window, while the sound is taken from it.
     fn app(&self) -> Option<&Arc<Desktop>> {
+        if self.is_window() {
+            return self.window.as_ref();
+        }
         self.app.as_ref().filter(|_| self.from_app.load(Ordering::Relaxed))
     }
 
@@ -80,6 +111,11 @@ impl Sound {
 
     pub fn now(&self) -> Now {
         self.app().map_or_else(|| self.own.now(), |app| app.now())
+    }
+
+    /// Whether the listener's own radio asks for the station's sound, and whether what it is given is more than silence.
+    pub fn hearing(&self) -> (bool, bool) {
+        self.app().map_or_else(|| self.own.hearing(), |app| app.hearing())
     }
 
     /// How the own player stands.
@@ -162,6 +198,34 @@ mod tests {
         for link in [&missing, &Link::NeedsKey, &Link::Starting, &down, &Link::NeedsPairing, &Link::Ready] {
             assert!(!from_app(false, link, true) && !from_app(false, link, false));
         }
+    }
+
+    #[test]
+    fn with_youtube_music_chosen_its_window_is_asked_and_spotify_is_left_alone_until_it_is_chosen_again() {
+        let settings = Settings { folder: Default::default(), device: String::new(), start: String::new(), volume: 80, log_file: Default::default() };
+        let folder = std::env::temp_dir().join("radio-sound-test-no-such-folder");
+        let app = Arc::new(Desktop::new(folder.join("spotify-app-volume.txt"), 64, |_| {}));
+        let window = Arc::new(Desktop::new(folder.join(crate::ytmusic::NOTE), 40, |_| {}));
+        let sound = Sound::new(Arc::new(Soloist::new(settings, |_| {})), Some(app)).and_window(window);
+        assert!(!sound.is_window());
+        assert_eq!(sound.from(), App::NotUsed);
+        sound.take_window(true);
+        // The Spotify app is not the source then, whatever the own player lacks.
+        assert!(!sound.choose() && sound.is_window());
+        assert_eq!((sound.from(), sound.now().app, sound.now().volume), (App::WindowClosed, App::WindowClosed, 40));
+        // Nothing of Spotify is started, and a window that is not there plays nothing.
+        assert!(!sound.play("spotify:track:1") && !sound.seek_by(5.0) && sound.toggle_pause() && sound.toggle_shuffle().is_none());
+        let mut out = [7i16; 4];
+        sound.fill(&mut out, true);
+        assert_eq!((out, sound.now().heard, sound.own().now().heard), ([0; 4], true, false));
+        sound.take_window(false);
+        sound.choose();
+        assert_eq!((sound.from(), sound.now().volume), (App::NotUsed, 80));
+        // Without a window's side (the demo) it cannot be chosen.
+        let settings = Settings { folder: Default::default(), device: String::new(), start: String::new(), volume: 80, log_file: Default::default() };
+        let bare = Sound::new(Arc::new(Soloist::new(settings, |_| {})), None);
+        bare.take_window(true);
+        assert!(!bare.is_window());
     }
 
     #[test]

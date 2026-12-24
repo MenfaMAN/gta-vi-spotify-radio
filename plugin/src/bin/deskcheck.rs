@@ -51,7 +51,7 @@ fn main() {
         }
         Some("crash") if args.len() == 2 => crash(&note),
         // Has Windows' shell start a program, as the guard is started where the game's job lets none out.
-        Some("shell") if args.len() == 4 => match desktop::through_the_shell(&args[2], &args[3]) {
+        Some("shell") if args.len() == 4 => match desktop::through_the_shell(&args[2], &args[3], 0) {
             Ok(()) => println!("Windows' shell was asked to start it; this program runs {}", desktop::job().told()),
             Err(error) => {
                 eprintln!("Windows' shell did not start it: {error}");
@@ -76,6 +76,7 @@ fn restore(note: &std::path::Path) {
             Repair::Fine => "nothing was left turned down".to_string(),
             Repair::Done(sessions, level) => format!("{sessions} session(s) set back to {:.0}%{}", level.volume * 100.0, if level.muted { ", muted" } else { "" }),
             Repair::Later => "a volume is owed, but the Spotify app is closed or has no sound session yet: the note is kept".to_string(),
+            Repair::Plays => "it still plays: it stays turned down".to_string(),
         }
     );
     println!("the app's sessions after:  {}", levels());
@@ -88,7 +89,7 @@ fn levels() -> String {
 
 fn told(now: &Now) -> String {
     match now.app {
-        App::Closed => "the Spotify app is not running".to_string(),
+        App::Closed | App::WindowClosed => "the Spotify app is not running".to_string(),
         _ if now.uri.is_empty() => "the Spotify app runs and has nothing to play".to_string(),
         _ => format!("{} - {} ({})  {:.1} / {:.0} s  {}{}", now.by, now.title, now.album, now.seconds, now.length, if now.paused { "paused" } else { "playing" }, if now.shuffle { ", shuffle on" } else { "" }),
     }

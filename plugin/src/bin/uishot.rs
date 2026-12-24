@@ -9,8 +9,13 @@
 //!                                                    up: the Spotify app on the PC is the sound
 //!   uishot lite <covers folder> <backdrop.png> <out folder> real   the same, with what the Spotify app
 //!                                                    on this PC plays right now and its own cover
+//!   uishot window <covers folder> <backdrop.png> <out folder>    the pages with YouTube Music as the source:
+//!                                                    its window playing, open with nothing in it, not open,
+//!                                                    and the settings
 //!   uishot demo <covers folder> <backdrop.png> <out folder> nav     the panel kept open and walked with
 //!                                                    the D-pad: its foot, and a walk in four directions
+//!   uishot demo <covers folder> <backdrop.png> <out folder> check   the page "Is it working?" and its chip,
+//!                                                    in every colour
 //!   uishot player <covers folder> <backdrop.png> <out folder>    the player's side: shuffle and repeat,
 //!                                                    what comes next, the devices, in every state
 //!   uishot player <covers folder> <backdrop.png> <out folder> <login file>   the same pages with what
@@ -44,7 +49,7 @@ fn main() {
     let player = args[1] == "player";
     let demo = args[1] == "demo" || (player && args.len() == 5);
     // The lite pages are those of someone with no login: a login file that is not there.
-    let lite = args[1] == "lite";
+    let lite = args[1] == "lite" || args[1] == "window";
     let library = Arc::new(if demo { Library::with(&spotify_radio::demo::lists()) } else { Library::new(Path::new(if lite { "no login" } else if player { &args[5] } else { &args[1] }), |text| println!("{text}")) });
     let covers = Arc::new(Covers::new(args[2].clone().into()));
     for _ in 0..4 {
@@ -92,6 +97,52 @@ fn main() {
         println!("{}  ({} sprites)", file.display(), sprites.len());
     };
 
+    if args[1] == "window" {
+        use spotify_radio::browse::{HOME, NO_LIBRARY, SETTINGS};
+        use spotify_radio::stay::Foot;
+        use spotify_radio::ytmusic;
+        let (pad, keyboard) = (Hints::pad(), Hints::keyboard("P".into(), ["PgUp".into(), "PgDn".into()], ["[".into(), "]".into()]));
+        let none = Library::none();
+        let chosen = Prefs { source: spotify_radio::prefs::WINDOW, ..prefs };
+        // A cover drawn here stands in for the one the window gives.
+        let cover = image::RgbaImage::from_fn(544, 544, |x, y| image::Rgba([(x / 3) as u8 + 60, 70, (y / 3) as u8 + 60, 255]));
+        let mut file = std::io::Cursor::new(Vec::new());
+        cover.write_to(&mut file, image::ImageFormat::Png).expect("a cover");
+        covers.give("appcover:preview", Arc::new(file.into_inner()));
+        let playing = Now { uri: "app:x".into(), title: "A Song From The Window".into(), by: "Its Artist".into(), album: "Its Album".into(), seconds: 71.0, length: 214.0, cover: "appcover:preview".into(), app: App::WindowOpen, volume: 100, ..Now::default() };
+        let nothing = |app: App| Now { app, paused: true, ..Now::default() };
+        let on = |tab: usize, rows: usize| {
+            let mut browser = Browser::on(tab, rows);
+            browser.only(&NO_LIBRARY);
+            browser.enter();
+            browser
+        };
+        let inside = |pad: bool| Foot::Inside { pad, lasts: Some(10) };
+        let mut shoot = |name: &str, browser: &Browser, now: &Now, hints: &Hints, lines: &[screen::Line], foot: Foot, prefs: &Prefs| {
+            screen.stay = foot;
+            screen.player = if now.app == App::NotUsed { Arc::default() } else { ytmusic::view() };
+            let library = if now.app == App::NotUsed { &*library } else { &none };
+            let sprites = settle(&mut screen, &|screen| screen.panel(browser, library, now, hints, lines, Look::of(prefs)));
+            save(name, &screen, &sprites);
+        };
+        let home = on(HOME, connected.len());
+        shoot("w1-playing", &home, &playing, &pad, &[], Foot::Peek { pad: true }, &chosen);
+        shoot("w2-paused-keyboard", &home, &Now { paused: true, ..playing.clone() }, &keyboard, &[], inside(false), &chosen);
+        shoot("w3-not-open", &home, &nothing(App::WindowClosed), &pad, &[], inside(true), &chosen);
+        shoot("w4-open-nothing-playing", &home, &nothing(App::WindowOpen), &pad, &[], inside(true), &chosen);
+        let mut settings = on(SETTINGS, connected.len());
+        spotify_radio::grid::step(&mut settings, spotify_radio::grid::Way::Down, &none);
+        shoot("w5-settings-not-open", &settings, &nothing(App::WindowClosed), &pad, &screen::lines(&ytmusic::rows(false, "A"), &chosen), inside(true), &chosen);
+        settings.setting = connected.len() - 1;
+        shoot("w6-settings-open", &settings, &playing, &pad, &screen::lines(&ytmusic::rows(true, "A"), &chosen), inside(true), &chosen);
+        let mut spotify = Browser::on(SETTINGS, connected.len());
+        spotify.enter();
+        (spotify.tabs, spotify.setting) = (false, connected.len() - 1);
+        shoot("w7-settings-spotify", &spotify, &spotify_radio::demo::first(), &pad, &connected, inside(true), &prefs);
+        std::fs::write(out.join("w8-tile.png"), ytmusic::tile().expect("a tile")).expect("saving");
+        STOP.store(true, Ordering::SeqCst);
+        return;
+    }
     if lite {
         let pad = Hints::pad();
         let keyboard = Hints::keyboard("P".into(), ["PgUp".into(), "PgDn".into()], ["[".into(), "]".into()]);
@@ -151,6 +202,38 @@ fn main() {
     let pad = Hints::pad();
     let keyboard = Hints::keyboard("P".into(), ["PgUp".into(), "PgDn".into()], ["[".into(), "]".into()]);
 
+    if args.get(5).is_some_and(|word| word == "check") {
+        // The settings with the chip at their right, then the page it opens, for one well set up and for others.
+        use spotify_radio::check::{self, Facts, Headphones, Sounds, Version};
+        use spotify_radio::grid::{self, Way};
+        use spotify_radio::stay::Foot;
+        const CAR: &str = "GTA VI car radio";
+        let mut browser = Browser::on(spotify_radio::browse::SETTINGS, connected.len());
+        browser.enter();
+        let mut shoot = |name: &str, browser: &Browser, now: &Now, facts: &Facts, rows: &[screen::Line], with_pad: bool| {
+            let hints = if with_pad { &pad } else { &keyboard };
+            screen.stay = Foot::Inside { pad: with_pad, lasts: Some(10) };
+            screen.checks = check::lines(facts, &hints.take, CAR).to_vec();
+            let sprites = settle(&mut screen, &|screen| screen.panel(browser, &library, now, hints, rows, Look::of(&prefs)));
+            save(name, &screen, &sprites);
+        };
+        let first_day = screen::lines(&account(Player::Missing, Login::NoClient, "Enter"), &prefs);
+        shoot("c1-settings-all-well", &browser, &playing, &check::all_well(), &connected, true);
+        grid::step(&mut browser, Way::Right, &library);
+        shoot("c2-on-the-chip", &browser, &playing, &check::all_well(), &connected, true);
+        shoot("c3-on-the-chip-something-to-do", &browser, &Now { paused: true, ..Now::default() }, &check::first_evening(), &first_day, false);
+        grid::press(&mut browser, Key::Take, &library);
+        shoot("c4-all-well", &browser, &playing, &check::all_well(), &connected, true);
+        shoot("c5-first-evening-keyboard", &browser, &Now { paused: true, app: App::Closed, ..Now::default() }, &check::first_evening(), &first_day, false);
+        let paused = Facts { headphones: Some(Headphones::Off), sounds: Sounds::Paused, ..check::all_well() };
+        shoot("c6-paused", &browser, &Now { paused: true, ..playing.clone() }, &paused, &connected, true);
+        let troubled = Facts { version: Some(Version::Other { whole: false }), vise: Some(false), player: Player::NeedsPairing, answered: Some(false), headphones: Some(Headphones::NoneOwned), sounds: Sounds::Elsewhere("Living room TV".into()), ..check::all_well() };
+        shoot("c7-all-of-it-red", &browser, &playing, &troubled, &connected, true);
+        let unknown = Facts { version: Some(Version::Other { whole: true }), vise: None, player: Player::Starting, answered: None, headphones: None, sounds: Sounds::Waiting, ..check::all_well() };
+        shoot("c8-nothing-known-yet", &browser, &playing, &unknown, &connected, true);
+        STOP.store(true, Ordering::SeqCst);
+        return;
+    }
     if args.get(5).is_some_and(|word| word == "nav") {
         // The panel kept open and walked with the D-pad: the offer at the foot, then a walk in four directions.
         use spotify_radio::grid::Way::{Down, Left, Right, Up};

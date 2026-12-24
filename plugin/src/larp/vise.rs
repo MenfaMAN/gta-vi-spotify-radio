@@ -107,6 +107,11 @@ pub fn clear_texts() {
     }
 }
 
+/// VISE is there and gives what the station takes from it: its words and its pictures.
+pub fn answers() -> bool {
+    game_ui().is_some_and(|game_ui| game_ui.picture != 0)
+}
+
 fn game_ui() -> Option<GameUi> {
     let name: Vec<u16> = MODULE.encode_utf16().chain([0]).collect();
     let module = unsafe { GetModuleHandleW(name.as_ptr()) };

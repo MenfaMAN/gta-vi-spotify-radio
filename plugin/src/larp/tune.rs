@@ -124,6 +124,14 @@ fn held() -> (u64, u32) {
     (block, hash.unwrap_or(0))
 }
 
+/// What the game has as the body of the vehicle the player sits in, in whichever seat (0: nothing); None on foot.
+pub(super) fn vehicle_body() -> Option<u64> {
+    let ped = vicehook::native(PLAYER, &[]);
+    let vehicle = if ped == [0; 2] { ped } else { vicehook::native(VEHICLE_OF, &[ped[0], ped[1], NO]) };
+    let body: Body = game(BODY);
+    (vehicle != [0; 2]).then(|| body(&vehicle))
+}
+
 /// The radio of the vehicle the player sits in on, and on the station. False on foot, and without a radio.
 pub fn tune_vehicle(hash: u32) -> bool {
     let ped = vicehook::native(PLAYER, &[]);
@@ -131,7 +139,8 @@ pub fn tune_vehicle(hash: u32) -> bool {
         return false;
     }
     let vehicle = vicehook::native(VEHICLE_OF, &[ped[0], ped[1], NO]);
-    vehicle != [0; 2] && tune(vehicle, hash)
+    // A bicycle has a sound of its own and would take the station too, and play nothing.
+    vehicle != [0; 2] && super::ride() != super::Ride::Silent && tune(vehicle, hash)
 }
 
 /// The radio the player carries on, and on the station: for a player with headphones on. The game finds it

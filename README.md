@@ -25,6 +25,7 @@ and your playlists, albums, podcasts and search open right under the radio bar.
   Liked Songs. New in 0.7.0.
 - **Queue from your phone.** Add a song in the Spotify app on your phone and it plays next in the car.
 - **Podcasts too.** Your shows, their episodes and how far you got.
+- **Not on Spotify?** Set **Music from** to YouTube Music in the panel's Settings: the station plays its window. New in 0.8.0.
 - **Lyrics on the game's own subtitle line**, in time with the song, in italics and light yellow so they never pass
   for dialogue. Off until you switch them on.
 - **Real radio sound.** It plays through the game's radio, so it sounds like it comes from the car. No overlay:
@@ -54,6 +55,10 @@ settings and login stay.*
   menu (a few minutes on Spotify's developer page, which it leads you through). Then your playlists,
   albums, podcasts and what you played lately are in the radio menu with their covers, picked with
   the pad, and the Spotify app need not be open.
+
+**Or YouTube Music instead of Spotify.** Set **Music from** to YouTube Music on the Settings page. The panel
+then opens YouTube Music's own page in a browser window on the PC, and what you play there comes out of
+the car radio. There is no library in the game for it: [what it does and does not do](#youtube-music).
 
 ## Install
 
@@ -141,6 +146,15 @@ Or do it yourself: [Install](#install) above is a zip to unpack, and
   before any other. Without one nothing is saved and it says so, as it does during adverts and talk, and
   for a song you already have. It needs your library connected (below); a login made before this version
   is asked for once more, only when you want this.
+- **YouTube Music, if you prefer it.** In the panel's Settings, set **Music from** to YouTube Music. Its first row
+  opens a YouTube Music window (Microsoft Edge or Chrome); what plays there comes out of the car radio, with its
+  cover, pause and next, and not out of your speakers. You pick the music in that window: YouTube Music gives other
+  programs no library to browse. Its adverts play as they do in the browser. Tried in the game under VODKA, with Edge
+  and without an account; not tried signed in.
+- **Music on a bicycle.** Press play on a ride with no radio and your character puts on the headphones they own.
+  Seen on a BMX.
+- **"Is it working?"** A chip in Settings opens one page with a green, red or grey line for each part (game version,
+  loader, player, library, headphones, sound) and what to do about a red one.
 - **Your phone's queue plays in the car.** Add a song to the queue in the Spotify app on your phone, and it
   plays next in the game: [how](#add-songs-from-your-phone).
 - **A Spotify app on the game's phone (off as it comes).** A tile on the phone's home screen opens
@@ -182,7 +196,8 @@ Or do it yourself: [Install](#install) above is a zip to unpack, and
   What you set is kept between sessions.
 - **Made for the pad.** Hold D-pad Left, and the right stick moves, `A` picks, `B` goes back. The triggers stay the
   car's. Let go of the radio button and the panel is gone. Keyboard keys exist for all of it.
-- **Light.** No browser is run beside the game. Inside the game the plugin holds 3 to 4 MB of memory
+- **Light.** With Spotify no browser is run beside the game (YouTube Music is a browser window: see
+  [its cost](#youtube-music)). Inside the game the plugin holds 3 to 4 MB of memory
   before its panel is first opened, 8 to 15 MB while the panel is open and 4 to 6 MB once it is closed
   again, and it leaves no pictures with the game while none is shown, beyond a few hundred bytes and
   the phone app's small icon. With your account connected, Spotify's own player beside the game holds
@@ -202,6 +217,47 @@ Or do it yourself: [Install](#install) above is a zip to unpack, and
 ![The lyrics of the song that plays, on the game's own subtitle line](docs/media/lyrics.jpg)
 
 ![Podcast subtitles on the game's own subtitle line](docs/media/subtitles.jpg)
+
+## YouTube Music
+
+On the Settings page, set **Music from** to **YouTube Music**. The station is then called YouTube Music, and
+the panel has two pages: Home, which shows what plays, and Settings.
+
+1. In the panel press `X` (keyboard: `P`). YouTube Music opens on the PC in a browser window of its own.
+2. Sign in there, or do not, and play something.
+3. Go back to the game. The music comes out of the car radio, and the window is silent on your speakers
+   while you listen. Tune away or leave the car and it is paused and gets its volume back.
+
+What works: title, artist and cover, how far the song is, pause, next and previous.
+
+What to know first:
+
+- **No library in the game.** YouTube Music gives other programs none. You pick songs and playlists in its
+  window. Shuffle, repeat and the queue are there too.
+- **Closed during a song it asks first.** YouTube Music's page asks whether to leave it, and plays on until you
+  answer. If you are not listening in the game just then, the window stays silent on your speakers until you
+  have answered.
+- **Ads stay.** The mod does not touch them. When YouTube Music plays an ad, it plays in the car too. (None
+  came up in the tests.)
+- **Its terms.** Moving the sound into a game may strain YouTube's terms of service. The account is yours,
+  and so is that decision. Nothing is downloaded or saved, and no YouTube API is used.
+- **It is a browser window, so it is not light.** Measured once, minimised and playing: 569 MB of private
+  memory in 11 processes, and about 4 % of one processor core. Its profile folder took 471 MB on the disk.
+- **The cover is small.** The browser hands over 120 to 150 pixels, so it looks soft in the panel.
+- **Previous** started the running song over in every test. Going back to the song before was not seen.
+- **Pause before you close the window.** Asked to close during a song it stayed open, did not take the mod's
+  pause, and the music went on aloud on the speakers.
+- **Start it with the window in view.** A page that was opened minimised did not begin to play until the
+  window had been shown once. After that it plays on minimised, and goes on to the next song.
+
+The window uses Microsoft Edge, or Google Chrome when there is no Edge, with a profile folder of its own
+(`plugins\spotify_radio\ytmusic`). So your other tabs are not taken along: a tone played in a second Edge
+window stayed on the speakers and was not in the radio's sound. The mod never sees your login. It never
+closes the window: close it yourself when you are done. To sign out for good, delete that folder.
+
+**Not tried in the game yet.** All of this was run with a check program that asks for the sound as the
+game does (`ytmcheck.exe`), signed out, on one PC with Edge and Chrome 159. Not tried at all: a signed-in
+account, lyrics and the volume keys with this source.
 
 ## Memory
 
@@ -308,7 +364,7 @@ take up to a quarter of a minute.
 
   | Runner | Seen in the game |
   |---|---|
-  | **VODKA** | Everything on this page (catching a song: at the wheel); AuxVI is made on it. Its developer ended VODKA on 24 December 2026. AuxVI needs nothing from its servers and still supports a copy you already have. |
+  | **VODKA** | Everything on this page (catching a song: at the wheel; YouTube Music: with Edge, not signed in); AuxVI is made on it. Its developer ended VODKA on 24 December 2026. AuxVI needs nothing from its servers and still supports a copy you already have. |
   | **LarpCity** 1.3.1 | The station on the radio, the Spotify app's sound in the car, the panel under the radio menu, next track. Not tried there: the controller, your own library (the connected way), lyrics, frame generation. |
   | **Vice Mods VI** (vicemods6.com's app, which starts VODKA with its own VISE Menu) | The same four, with DLSS frame generation still running, and the app's volume given back when the game is closed. Not tried there: the controller, your own library, lyrics. |
   | **victory-bogdy** 2.5.0 | The same four, with DLSS frame generation still running (seen with the build before 0.3.0). Its engine loads its own ViceHook first, so the plugin's lines are in `mods\ViceHook.log`. Not tried there: the controller, your own library, lyrics. |
@@ -327,6 +383,7 @@ take up to a quarter of a minute.
   0.9.5, whose core reports itself as 0.7.1. 0.9.10 was tried too, on larp-more-better.
 - **The Spotify app for Windows**, for the way with nothing to set up (tried with the app from the
   Microsoft Store).
+- For YouTube Music: Microsoft Edge (part of Windows) or Google Chrome. An account is not needed.
 - For your library inside the game: **Spotify Premium**, Spotify's headless player **Soloist** and an
   API key for it from Spotify for Developers. The settings page in the game leads you to both.
 - Windows. To build it yourself also [Rust](https://rustup.rs) and Python 3.11 or later; the
@@ -434,6 +491,12 @@ with the loader's overlay on, frame generation goes off.
   Windows audio session down to nothing, and takes that one process's output with WASAPI process
   loopback into the radio. Nothing is decrypted, saved or re-encoded by the plugin; control goes
   through Soloist's local WebSocket.
+- **YouTube Music.** `ytmusic.rs` opens the page as a browser window with a profile folder of its own, which
+  makes it a set of processes of its own. Those are found by that folder, and their sound is taken in the
+  same way (`desktop.rs`). What plays and the buttons go over Windows' media controls. Windows keeps one
+  volume for a program, so a window of your own browser that began to play meanwhile would come up as quiet
+  as the one turned down; `kept.rs` puts that kept volume back (in your user's part of the registry, and only
+  where it is as low as the mod sets it).
 - **Library.** Spotify's Web API with a PKCE login of your own app, read on a worker thread; covers are
   kept on disk.
 - **Settings.** The steps of connecting are plain data (`setup.rs`) carried out by `connect.rs`; what
@@ -456,7 +519,7 @@ the covers come from public catalogues and the shows' own feeds.
 
 The short of [DISCLAIMER.md](DISCLAIMER.md), which is the one that counts:
 
-- **Unofficial.** Not affiliated with, endorsed by or connected to Spotify, Rockstar Games, Take-Two
+- **Unofficial.** Not affiliated with, endorsed by or connected to Spotify, Google, YouTube, Rockstar Games, Take-Two
   Interactive, Microsoft, VODKA or VISE.
 - **No warranty and no liability.** The mod is provided "as is". To the extent the law allows, its
   authors and contributors are not liable for any damage or loss from installing or using it: not for

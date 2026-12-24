@@ -6,6 +6,7 @@ mod hash;
 mod info;
 mod memory;
 mod radio;
+mod ride;
 mod song;
 mod sound;
 pub mod sprite;
@@ -75,6 +76,7 @@ fn called_by_game<R>(run: impl FnOnce() -> R) -> R {
 
 pub use hash::name_hash;
 pub use radio::{Heard, Listing, Radio, describe, is_ours, on_headphones, on_the_air};
+pub use ride::{Ride, ride, told as ride_told};
 pub use song::{OnAir, on_air};
 pub use sound::Source;
 pub use tune::{carried_on, tune_headphones, tune_in, tune_vehicle};
@@ -82,6 +84,11 @@ pub use tune::{carried_on, tune_headphones, tune_in, tune_vehicle};
 // handing pictures over has taken so far.
 pub use sprite::{rest as rest_picture, tidy as tidy_pictures};
 pub use vise::given_micros;
+// For `checker`: the game's build by the stamp in its header, the one this is written for (1.0.2.1), and whether
+// VISE gives what the station takes from it.
+pub use memory::build;
+pub use vise::answers as vise_answers;
+pub const BUILD: u32 = 0x6AF7_83D4;
 
 /// Frames of the station's audio the game holds and has not played yet.
 pub fn buffered(hash: u32) -> u32 {

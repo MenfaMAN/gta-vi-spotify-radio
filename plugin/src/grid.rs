@@ -11,7 +11,8 @@
 
 use std::sync::Arc;
 
-use crate::browse::{Asked, BUTTONS, Browser, COLUMNS, HOME, Key, LIST_ROWS, ORDER, SEARCH, SETTINGS, SHELF, Shelf, TILE_COLUMNS, home};
+use crate::browse::{Asked, BUTTONS, Browser, COLUMNS, HOME, Key, LIST_ROWS, SEARCH, SETTINGS, SHELF, Shelf, TILE_COLUMNS, home};
+use crate::check;
 use crate::devices;
 use crate::library::Library;
 use crate::modes::CHIPS;
@@ -37,6 +38,9 @@ pub enum Stop {
     /// A tile or cover of Home or of a grid, counted in reading order.
     Card(usize),
     Setting(usize),
+    /// The chip "Is it working?" at the end of the row of kinds, there with the settings; and its page, opened.
+    Check,
+    CheckPage,
     /// Play or Shuffle of what is opened, and a row of it.
     Button(usize),
     Row(usize),
@@ -156,6 +160,11 @@ fn stop_in(browser: &Browser, view: &View) -> Stop {
     if let Some(at) = browser.device {
         return Stop::Device(at.min(browser.devices.min(devices::TILES).saturating_sub(1)));
     }
+    match browser.check {
+        check::At::Elsewhere => {}
+        check::At::Chip => return Stop::Check,
+        check::At::Page => return Stop::CheckPage,
+    }
     if let Some(chip) = browser.chip {
         return Stop::Chip(chip.min(CHIPS - 1));
     }
@@ -183,15 +192,15 @@ fn stop_in(browser: &Browser, view: &View) -> Stop {
 }
 
 fn to_now(browser: &mut Browser) {
-    (browser.on_now, browser.tabs, browser.chip) = (true, false, None);
+    (browser.on_now, browser.tabs, browser.chip, browser.check) = (true, false, None, check::At::Elsewhere);
 }
 
 fn to_tabs(browser: &mut Browser) {
-    (browser.on_now, browser.tabs, browser.chip) = (false, true, None);
+    (browser.on_now, browser.tabs, browser.chip, browser.check) = (false, true, None, check::At::Elsewhere);
 }
 
 fn to_chip(browser: &mut Browser, chip: usize) {
-    (browser.on_now, browser.tabs, browser.chip) = (false, false, Some(chip));
+    (browser.on_now, browser.tabs, browser.chip, browser.check) = (false, false, Some(chip), check::At::Elsewhere);
 }
 
 /// Into what the right side shows. `from_top`: come from above, to its first row in view; else to where
@@ -201,7 +210,7 @@ fn into(browser: &mut Browser, view: &View, from_top: bool) {
     if empty(view) {
         return if tabs_shown { to_tabs(browser) } else { to_now(browser) };
     }
-    (browser.on_now, browser.tabs, browser.chip) = (false, false, None);
+    (browser.on_now, browser.tabs, browser.chip, browser.check) = (false, false, None, check::At::Elsewhere);
     if !from_top {
         return;
     }
@@ -259,12 +268,19 @@ pub fn step(browser: &mut Browser, way: Way, library: &Library) -> bool {
         (Stop::Now, Way::Up) => to_chip(browser, 0),
         (Stop::Now, Way::Right) => into(browser, &view, false),
         (Stop::Now, _) => {}
+        // Read as a whole: only the buttons that take and go back do anything on it.
+        (Stop::CheckPage, _) => {}
+        (Stop::Check, Way::Left) => to_tabs(browser),
+        (Stop::Check, Way::Down) => into(browser, &view, true),
+        (Stop::Check, _) => {}
+        (Stop::Tab(SETTINGS), Way::Right) => check::to_chip(browser),
         (Stop::Tab(tab), Way::Left | Way::Right) => {
-            let at = ORDER.iter().position(|kind| *kind == tab).unwrap_or(0);
+            let kinds = browser.kinds;
+            let at = kinds.iter().position(|kind| *kind == tab).unwrap_or(0);
             match (at, way) {
                 (0, Way::Left) => to_chip(browser, CHIPS - 1),
-                (at, Way::Left) => browser.tab = ORDER[at - 1],
-                (at, _) => browser.tab = ORDER[(at + 1).min(ORDER.len() - 1)],
+                (at, Way::Left) => browser.tab = kinds[at - 1],
+                (at, _) => browser.tab = kinds[(at + 1).min(kinds.len() - 1)],
             }
         }
         (Stop::Tab(_), Way::Down) => into(browser, &view, true),
@@ -337,6 +353,9 @@ pub fn step(browser: &mut Browser, way: Way, library: &Library) -> bool {
 /// One press of the line the triggers walk, or of the buttons that take and go back. On the row of kinds
 /// (which only the D-pad comes to) the line goes on as from what is playing; elsewhere it is `browse`'s.
 pub fn press(browser: &mut Browser, key: Key, library: &Library) -> Asked {
+    if let Some(asked) = check::press(browser, key) {
+        return asked;
+    }
     if !browser.tabs || browser.detail.is_some() {
         browser.tabs = false;
         return browser.press(key, library);
@@ -358,6 +377,9 @@ pub fn press(browser: &mut Browser, key: Key, library: &Library) -> Asked {
 /// The button that goes back: out of the devices or of what is opened, from what was found to the letters,
 /// from anywhere else up to the row of kinds. True on the row of kinds: there it leaves the panel.
 pub fn back(browser: &mut Browser) -> bool {
+    if check::back(browser) {
+        return false;
+    }
     if browser.device.take().is_some() {
         return false;
     }
@@ -392,6 +414,33 @@ mod tests {
     use std::collections::HashSet;
 
     const WAYS: [Way; 4] = [Way::Up, Way::Down, Way::Left, Way::Right];
+
+    #[test]
+    fn a_source_with_no_library_has_what_plays_and_the_settings_and_nothing_between_them() {
+        let library = Library::none();
+        let mut browser = Browser::on(PLAYLISTS, 8);
+        browser.look();
+        browser.only(&crate::browse::NO_LIBRARY);
+        // From a kind that is no more there: on the first, on the row of kinds.
+        assert_eq!(stop(&browser, &library), Stop::Tab(HOME));
+        // Nothing lies under what plays: Down stays, and Right goes straight to the settings.
+        step(&mut browser, Way::Down, &library);
+        assert_eq!(stop(&browser, &library), Stop::Tab(HOME));
+        step(&mut browser, Way::Right, &library);
+        assert_eq!(stop(&browser, &library), Stop::Tab(SETTINGS));
+        step(&mut browser, Way::Right, &library);
+        step(&mut browser, Way::Down, &library);
+        assert_eq!(stop(&browser, &library), Stop::Setting(0));
+        for _ in 0..9 {
+            step(&mut browser, Way::Down, &library);
+        }
+        assert_eq!(stop(&browser, &library), Stop::Setting(7));
+        // Spotify again: the settings stay in view, with every kind back beside them.
+        browser.only(&crate::browse::ORDER);
+        browser.enter();
+        step(&mut browser, Way::Left, &library);
+        assert_eq!(stop(&browser, &library), Stop::Tab(crate::browse::ALBUMS));
+    }
 
     fn entries(kind: &str, count: usize) -> Vec<Entry> {
         (0..count).map(|number| Entry { title: format!("{kind} {number}"), uri: format!("spotify:{kind}:{number}"), ..Entry::default() }).collect()
@@ -449,6 +498,7 @@ mod tests {
             Stop::Tab(tab) => tab == browser.tab && browser.detail.is_none() && browser.device.is_none(),
             Stop::Card(card) => browser.detail.is_none() && card < browser.cards(library).len(),
             Stop::Setting(row) => browser.tab == SETTINGS && row < browser.settings,
+            Stop::Check | Stop::CheckPage => browser.tab == SETTINGS && browser.detail.is_none() && browser.device.is_none(),
             Stop::Button(button) => browser.detail.is_some() && button < BUTTONS,
             Stop::Row(row) => browser.detail.as_ref().is_some_and(|detail| row < library.get(&detail.source).rows.len()),
             Stop::Device(device) => device < browser.devices,
@@ -532,6 +582,7 @@ mod tests {
             wanted.extend((0..cards).map(|card| (tab, Stop::Card(card))));
         }
         wanted.extend((0..8).map(|row| (SETTINGS, Stop::Setting(row))));
+        wanted.insert((SETTINGS, Stop::Check));
         wanted.extend((0..CELLS).map(|cell| (SEARCH, Stop::Cell(cell))));
         wanted.extend(found().places().into_iter().map(|(column, row)| (SEARCH, Stop::Found(column, row))));
         let missed: Vec<_> = wanted.difference(&seen).collect();
@@ -584,7 +635,9 @@ mod tests {
         // Above the first row: the row of kinds, where left and right change the kind.
         assert_eq!((go(&mut browser, &[Up]), go(&mut browser, &[Up])), (Stop::Tab(HOME), Stop::Tab(HOME)));
         assert_eq!((go(&mut browser, &[Right]), browser.tab), (Stop::Tab(SEARCH), SEARCH));
-        assert_eq!(go(&mut browser, &[Right, Right, Right, Right, Right, Right]), Stop::Tab(SETTINGS));
+        assert_eq!(go(&mut browser, &[Right, Right, Right, Right]), Stop::Tab(SETTINGS));
+        // Right of the last kind, with the settings in view, is the chip of their page; nothing is beyond it.
+        assert_eq!((go(&mut browser, &[Right]), go(&mut browser, &[Right, Up]), go(&mut browser, &[Left])), (Stop::Check, Stop::Check, Stop::Tab(SETTINGS)));
         assert_eq!(go(&mut browser, &[Left, Left, Left]), Stop::Tab(PLAYLISTS));
         // Down into the grid, to its last cover and out at its left edge.
         assert_eq!((go(&mut browser, &[Down]), go(&mut browser, &[Right, Right, Right, Right, Right])), (Stop::Card(0), Stop::Card(4)));
@@ -622,6 +675,11 @@ mod tests {
         assert_eq!((go(&mut browser, &[Down, Down, Down, Down, Down, Down, Down]), go(&mut browser, &[Left]), go(&mut browser, &[Right])), (Stop::Setting(7), Stop::Now, Stop::Setting(7)));
         to_tabs(&mut browser);
         assert_eq!((go(&mut browser, &[Down]), go(&mut browser, &[Up])), (Stop::Setting(0), Stop::Tab(SETTINGS)));
+        // The page "Is it working?": opened from its chip, not walked, and left the way it was come to.
+        assert_eq!((go(&mut browser, &[Right]), press(&mut browser, Key::Take, &library), stop(&browser, &library)), (Stop::Check, Asked::Nothing, Stop::CheckPage));
+        assert_eq!((go(&mut browser, &[Down, Up, Left, Right]), back_word(&browser), back(&mut browser), stop(&browser, &library)), (Stop::CheckPage, "Back", false, Stop::Check));
+        assert_eq!((go(&mut browser, &[Down]), go(&mut browser, &[Up, Right])), (Stop::Setting(0), Stop::Check));
+        assert_eq!((back(&mut browser), stop(&browser, &library), back(&mut browser)), (false, Stop::Tab(SETTINGS), true));
         // The search: over the letters as over a keyboard, down into what was found, back up to the letter.
         to_tabs(&mut browser);
         browser.tab = SEARCH;

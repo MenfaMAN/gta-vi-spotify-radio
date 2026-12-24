@@ -135,7 +135,7 @@ mod tests {
         assert!(foot[1] + foot[3] <= HINTS_TOP as f32 - 8.0);
         // The kinds along the top leave room at their right for what a grid says there.
         let fonts = Fonts::load().expect("a font");
-        let tabs = tab_rect(&fonts, SETTINGS);
+        let tabs = tab_rect(&fonts, &crate::browse::ORDER, SETTINGS);
         assert!(tabs[0] + tabs[2] <= (RIGHT - 240) as f32, "{tabs:?}");
     }
 }

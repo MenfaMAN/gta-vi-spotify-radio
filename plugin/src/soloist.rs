@@ -104,6 +104,16 @@ pub enum App {
     Closed,
     /// The app runs: what it plays is what the station plays.
     Open,
+    /// The same for the YouTube Music window, when the listener chose that as the source (`ytmusic`).
+    WindowClosed,
+    WindowOpen,
+}
+
+impl App {
+    /// The source is the YouTube Music window, open or not.
+    pub fn is_window(self) -> bool {
+        matches!(self, App::WindowClosed | App::WindowOpen)
+    }
 }
 
 pub struct Settings {
@@ -186,6 +196,11 @@ impl Soloist {
     /// them. Never waits: what is not ready is silence.
     pub fn fill(&self, out: &mut [i16], own: bool) {
         self.inner().sound.fill(out, own);
+    }
+
+    /// See `Held::hearing`.
+    pub fn hearing(&self) -> (bool, bool) {
+        self.inner().sound.hearing()
     }
 
     pub fn now(&self) -> Now {
@@ -412,7 +427,7 @@ impl Soloist {
     fn capture_of(&self, pid: u32, stop: &AtomicBool) -> Result<(), Box<dyn std::error::Error>> {
         let keep = || !stop.load(Ordering::SeqCst) && self.pid.load(Ordering::SeqCst) == pid;
         let gain = || f32::from_bits(self.gain.load(Ordering::Relaxed));
-        tap::capture(pid, self.log, &keep, &gain, &mut |samples| self.inner().sound.take(samples))
+        tap::capture(pid, &self.log, &keep, &gain, &mut |samples| self.inner().sound.take(samples))
     }
 
     /// One life of the child: started, linked, served until `stop` (Ok) or until it fails (Err, with why).

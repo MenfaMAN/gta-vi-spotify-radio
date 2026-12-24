@@ -856,6 +856,8 @@ fn paint_playing(canvas: &mut Canvas, fonts: &Fonts, covers: &Covers, now: &Now,
             App::NotUsed => ("Nothing is playing", "Pick something in Home or your playlists"),
             App::Open => ("Nothing is playing", "Play something in the Spotify app"),
             App::Closed => ("Spotify is not open", "Open Spotify on this PC"),
+            App::WindowOpen => ("Nothing is playing", "Play something in its window"),
+            App::WindowClosed => ("YouTube Music is not open", "Open it in the radio menu"),
         };
         canvas.text_mid(fonts, Face::Bold, 28.0, middle, 546.0, WHITE, what);
         canvas.text_mid(fonts, Face::Regular, 19.0, middle, 580.0, GREY, how);
@@ -884,6 +886,7 @@ fn paint_playing(canvas: &mut Canvas, fonts: &Fonts, covers: &Covers, now: &Now,
     canvas.text_mid(fonts, Face::Bold, 17.0, middle, 812.0, if now.paused { WHITE } else { accent }, screen::state_with_shuffle(now));
     let foot = match now.app {
         App::Open | App::Closed => "From the Spotify app on this PC",
+        App::WindowOpen | App::WindowClosed => "From the YouTube Music window",
         App::NotUsed if tuned && crate::larp::on_headphones() => "Playing on your headphones",
         App::NotUsed if tuned => "Playing on the car radio",
         App::NotUsed => "Press play to hear it",
@@ -896,7 +899,7 @@ fn paint_playing(canvas: &mut Canvas, fonts: &Fonts, covers: &Covers, now: &Now,
 fn paint_rows(canvas: &mut Canvas, fonts: &Fonts, covers: &Covers, rows: &[Row], first: usize, library: &Library) {
     if rows.is_empty() {
         let (what, how) = if !library.connected() {
-            ("Your library is not connected", "The radio menu's Settings lead you through it")
+            library.why_not()
         } else if library.version() < 3 {
             ("Loading...", "")
         } else {

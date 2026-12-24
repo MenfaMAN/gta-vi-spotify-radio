@@ -63,6 +63,8 @@ pub enum Needs {
     Login,
     /// A login made anew: the saved one is from before the player could be asked.
     Again,
+    /// Nothing can be had: the source is the YouTube Music window, which keeps them to itself.
+    Window,
     Nothing,
 }
 
@@ -257,6 +259,7 @@ impl Remote {
         match inner.view.needs {
             Needs::Login => return Some("The queue needs your library: connect it in Settings".to_string()),
             Needs::Again => return Some("The queue needs a newer login: log in once more in Settings".to_string()),
+            Needs::Window => return Some(crate::ytmusic::IN_ITS_WINDOW.to_string()),
             Needs::Nothing => {}
         }
         if !queue::takes(&entry.uri) {

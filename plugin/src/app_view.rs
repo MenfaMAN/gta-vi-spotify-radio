@@ -608,7 +608,7 @@ fn paint_home(ink: &mut Ink, app: &App, around: &Around, focus: &Focus) {
 /// Said in the middle of a page that has nothing to show.
 fn paint_nothing(ink: &mut Ink, library: &Library) {
     let (what, how) = if !library.connected() {
-        ("Your library is not connected", "The radio menu's Settings lead you through it")
+        library.why_not()
     } else if library.version() < 3 {
         ("Loading...", "")
     } else {
@@ -698,7 +698,7 @@ fn paint_search(ink: &mut Ink, app: &App, around: &Around, focus: &Focus, found:
             Some(State::Looking) => ("Searching...".to_string(), ""),
             Some(State::Done) => (format!("Nothing found for \"{}\"", app.search.text.trim()), "Try other words"),
             Some(State::Failed(_)) => ("The search did not get through".to_string(), "Check the connection and try again"),
-            Some(State::NotConnected) => ("Search needs your library".to_string(), "The radio menu's Settings lead you through it"),
+            Some(State::NotConnected) => ("No library to search".to_string(), around.library.why_not().1),
             _ => ("Type one more letter".to_string(), ""),
         };
         let what = ink.fonts.fit(Face::Bold, NAME, &what, (W - 48) as f32);
@@ -955,6 +955,7 @@ fn playing_on(around: &Around, now: &Now, tuned: bool) -> String {
     }
     match now.app {
         soloist::App::Open | soloist::App::Closed => "From the Spotify app on this PC".to_string(),
+        soloist::App::WindowOpen | soloist::App::WindowClosed => "From the YouTube Music window".to_string(),
         soloist::App::NotUsed if tuned => "Playing on the car radio".to_string(),
         soloist::App::NotUsed => "Press play to hear it".to_string(),
     }
@@ -989,6 +990,8 @@ fn paint_player(ink: &mut Ink, app: &App, around: &Around, now: &Now, focus: &Fo
             soloist::App::NotUsed => ("Nothing is playing", "Pick something in Home or Your Library"),
             soloist::App::Open => ("Nothing is playing", "Play something in the Spotify app"),
             soloist::App::Closed => ("Spotify is not open", "Open Spotify on this PC"),
+            soloist::App::WindowOpen => ("Nothing is playing", "Play something in its window"),
+            soloist::App::WindowClosed => ("YouTube Music is not open", "Open it in the radio menu"),
         };
         ink.text(Face::Bold, 30.0, left, 532, WHITE, what);
         ink.text(Face::Regular, UNDER, left, 562, GREY, how);

@@ -6,7 +6,8 @@
 //! sound, `library` and `webapi` read the listener's library, `browse`, `screen` and `paint` are the panel
 //! under the radio menu, and `car` is what the game sees of it all. Until the listener has set that player
 //! up, `desktop` takes the sound of the Spotify app on the PC instead; `tap` is how either sound is taken
-//! and `sound` chooses between the two. `phone` puts a tile on the game's phone that opens the same library
+//! and `sound` chooses between the two. `ytmusic` is the other service: its page in a browser window of
+//! its own, taken as the app is, when the listener chose it on the Settings page. `phone` puts a tile on the game's phone that opens the same library
 //! and what is playing as an app, whose page `glass` paints and lays over the phone's glass.
 
 pub mod audio;
@@ -32,6 +33,7 @@ pub mod sound;
 pub mod subtitles;
 pub mod tap;
 pub mod webapi;
+pub mod ytmusic;
 // What the panel shows of the player itself: shuffle and repeat, the queue, the devices.
 pub mod devices;
 pub mod modes;
@@ -45,6 +47,10 @@ pub mod app;
 pub mod catch;
 pub mod queued;
 pub mod same_song;
+// The page of the settings that says what works, and what the listener hears the station through.
+pub mod check;
+mod checker;
+mod listen;
 
 mod car;
 mod chord;
@@ -53,6 +59,7 @@ mod config;
 mod folder;
 mod guard;
 pub mod hold;
+pub mod kept;
 mod keys;
 #[allow(dead_code)]
 mod larp;

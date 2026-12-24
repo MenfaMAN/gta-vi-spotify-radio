@@ -18,7 +18,7 @@ use crate::menu::Menu;
 use crate::prefs::Prefs;
 use crate::soloist::{Settings, Soloist};
 use crate::sound::Sound;
-use crate::{folder, logo, vicehook};
+use crate::{folder, logo, vicehook, ytmusic};
 
 const SPOTIFY_STATION: &str = "spotify_in_the_car";
 const SPOTIFY_FOLDER: &str = "soloist";
@@ -53,6 +53,8 @@ static SPOTIFY_HASH: AtomicU32 = AtomicU32::new(0);
 /// Decibels on top of the Spotify station, as f32 bits: the listener sets it in the game.
 pub static SPOTIFY_GAIN: AtomicU32 = AtomicU32::new(0);
 static SPOTIFY_LOGO: Mutex<Option<u64>> = Mutex::new(None);
+/// The station's tile while the YouTube Music window is its source.
+static WINDOW_LOGO: Mutex<Option<u64>> = Mutex::new(None);
 /// The player's own radio is on the Spotify station: the account's playback is only taken over then.
 pub(crate) static SPOTIFY_TUNED: AtomicBool = AtomicBool::new(false);
 /// Radios other than the player's own are given the stations' sound as well (the settings file's).
@@ -153,7 +155,28 @@ extern "C" fn run() {
         // Until the own player is set up, the Spotify app on this PC is the station's sound.
         let note = folder::data().join(SPOTIFY_APP_NOTE);
         let app = (config.spotify_app && (!config.demo || config.demo_sound)).then(|| Arc::new(Desktop::new(note.clone(), config.spotify_volume, vicehook::log)));
-        let sound = SPOTIFY.get_or_init(|| Arc::new(Sound::new(Arc::new(Soloist::new(settings, vicehook::log)), app))).clone();
+        // The YouTube Music window's side: nothing of it runs until the listener chooses it (`Car::take_source`).
+        let window_note = folder::data().join(ytmusic::NOTE);
+        let window = (!config.demo).then(|| Arc::new(Desktop::new(window_note.clone(), config.spotify_volume, vicehook::log)));
+        let sound = SPOTIFY
+            .get_or_init(|| {
+                let sound = Sound::new(Arc::new(Soloist::new(settings, vicehook::log)), app);
+                Arc::new(match window {
+                    Some(window) => sound.and_window(window),
+                    None => sound,
+                })
+            })
+            .clone();
+        if let Some(window) = sound.window_itself() {
+            window.guarded_by(folder::file());
+            if window_note.is_file() {
+                work(move || {
+                    if let desktop::Repair::Done(..) = desktop::repair_alone(&window_note) {
+                        vicehook::log("YouTube Music: its window was left turned down the last time: it has its volume back");
+                    }
+                });
+            }
+        }
         if !config.demo {
             let (running, capturing) = (sound.own().clone(), sound.own().clone());
             work(move || running.run(&SHUTDOWN));
@@ -185,10 +208,15 @@ extern "C" fn run() {
                 logo::make_pool(&folder::logos(), key);
             }
             *SPOTIFY_LOGO.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = key;
+            let key = ytmusic::tile().and_then(|tile| logo::keep(&tile, &folder::logos()));
+            if let Some(key) = key {
+                logo::make_pool(&folder::logos(), key);
+            }
+            *WINDOW_LOGO.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = key;
         });
         let connect = Connect::new(sound.clone(), library.clone(), folder, login_file, config.spotify_device.clone(), config.demo, vicehook::log);
         let prefs_file = folder::data().join(SPOTIFY_SETTINGS);
-        let prefs = Prefs::load(&prefs_file, Prefs::first(subtitles, config.spotify_gain));
+        let prefs = Prefs::load(&prefs_file, Prefs { source: config.source, ..Prefs::first(subtitles, config.spotify_gain) });
         Car::new(spotify_hash, sound, library, covers, larp::subtitle::available(), config.demo, connect, prefs, prefs_file)
     });
     // What the plugin holds as it starts: the lists and the player are still coming.
@@ -215,7 +243,9 @@ extern "C" fn run() {
         if kept.is_due() {
             let mut listings = Vec::new();
             if config.spotify {
-                listings.push(Listing { hash: spotify_hash, name: config.spotify_name.clone(), logo: *SPOTIFY_LOGO.lock().unwrap_or_else(|poisoned| poisoned.into_inner()), gain: f32::from_bits(SPOTIFY_GAIN.load(Ordering::SeqCst)) });
+                // The same station under the name and the tile of where its music comes from.
+                let (name, tile) = if SPOTIFY.get().is_some_and(|sound| sound.is_window()) { (ytmusic::STATION.to_string(), &WINDOW_LOGO) } else { (config.spotify_name.clone(), &SPOTIFY_LOGO) };
+                listings.push(Listing { hash: spotify_hash, name, logo: *tile.lock().unwrap_or_else(|poisoned| poisoned.into_inner()), gain: f32::from_bits(SPOTIFY_GAIN.load(Ordering::SeqCst)) });
             }
             kept.update(listings, &config);
         }

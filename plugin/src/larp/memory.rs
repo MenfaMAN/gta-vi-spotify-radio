@@ -113,9 +113,18 @@ fn jump(at: u64, code: &[u8]) -> Option<u64> {
 
 /// How large the game's image is, from its own header.
 fn image_size() -> u64 {
+    header().and_then(|at| read::<u32>(at + 0x50)).map_or(IMAGE_SIZE, u64::from)
+}
+
+/// The stamp of the game's build, from its own header.
+pub fn build() -> Option<u32> {
+    header().and_then(|at| read::<u32>(at + 8))
+}
+
+fn header() -> Option<u64> {
     let base = image(0);
     let header = read::<u16>(base).filter(|mark| *mark == 0x5a4d).and_then(|_| read::<u32>(base + 0x3c)).map(|at| base + u64::from(at));
-    header.filter(|at| read::<u32>(*at) == Some(0x4550)).and_then(|at| read::<u32>(at + 0x50)).map_or(IMAGE_SIZE, u64::from)
+    header.filter(|at| read::<u32>(*at) == Some(0x4550))
 }
 
 /// The program file an address belongs to and how far into it, as `larp.exe+0x1234`.

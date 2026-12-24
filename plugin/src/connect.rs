@@ -93,6 +93,11 @@ impl Connect {
         }
     }
 
+    /// Where the sound comes from, and how the own player and the library's login stand.
+    pub fn stands(&self) -> (App, Player, Login) {
+        (self.sound.from(), self.player(), self.login())
+    }
+
     /// Something is missing that only the listener can bring: the settings are where they should look.
     /// A player that is starting, or a login under way, is no such thing; nor is anything while the
     /// station takes its sound from the Spotify app: Home says what plays, or to open the app.

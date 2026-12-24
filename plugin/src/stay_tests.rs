@@ -285,6 +285,36 @@ fn every_kind_is_a_press_or_two_from_the_way_in() {
 }
 
 #[test]
+fn is_it_working_is_opened_and_left_with_a_pad_and_with_a_keyboard() {
+    let mut drive = Drive::new();
+    drive.go_in().tap(&[R, R, R, R, R, R]);
+    assert_eq!(drive.at(), Stop::Check);
+    drive.tap(&[A]);
+    assert_eq!(drive.at(), Stop::CheckPage);
+    // B: a step at a time, to the chip, to the kinds, out.
+    drive.tap(&[D, R, B]);
+    assert_eq!(drive.at(), Stop::Check);
+    drive.tap(&[A, B, B]);
+    assert_eq!((drive.at(), drive.played.len()), (Stop::Tab(SETTINGS), 0));
+    // Left on the page, the panel opens on the kinds the next time.
+    drive.tap(&[R, A]).press(B).wait(900).let_go(B).wait(100);
+    assert!(!drive.stay.is_shown());
+    drive.go_in();
+    assert_eq!(drive.at(), Stop::Tab(SETTINGS));
+
+    let mut drive = Drive::on_a_pad();
+    drive.press(L).wait(700).tap(&[SD, SR, SR, SR, SR, SR, SR, A]);
+    assert_eq!((drive.at(), drive.stay.is_inside()), (Stop::CheckPage, true));
+    // Read for as long as Left is held; let go of, all of it is gone.
+    drive.wait(20_000);
+    assert_eq!(drive.at(), Stop::CheckPage);
+    drive.tap(&[PB, SD]);
+    assert_eq!(drive.at(), Stop::Setting(0));
+    drive.let_go(L).wait(600);
+    assert_eq!((drive.stay.is_shown(), drive.gone()), (false, Some(Why::LetGo)));
+}
+
+#[test]
 fn a_song_is_picked_and_the_panel_goes_by_itself() {
     let mut drive = Drive::new();
     drive.go_in().tap(&[R, R, D, A]);

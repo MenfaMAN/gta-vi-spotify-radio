@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 
 use image::RgbaImage;
 
-use crate::browse::{Browser, COLUMNS, Detail, GRID_ROWS, HOME, Kind, LIST_ROWS, ORDER, SETTINGS, SHELF, Shelf, TABS, TILE_COLUMNS, home, kind_of, shelf_of};
+use crate::browse::{Browser, COLUMNS, Detail, GRID_ROWS, HOME, Kind, LIST_ROWS, SETTINGS, SHELF, Shelf, TABS, TILE_COLUMNS, home, kind_of, shelf_of};
+use crate::check::At;
 use crate::covers::Covers;
 use crate::cues;
 use crate::library::{Library, Listing};
@@ -22,6 +23,8 @@ use crate::webapi::Entry;
 
 #[path = "search_view.rs"]
 mod search_view;
+#[path = "check_view.rs"]
+mod check_view;
 #[path = "stay_view.rs"]
 mod stay_view;
 #[path = "screen_rest.rs"]
@@ -214,6 +217,8 @@ pub struct Screen {
     pub player: Arc<crate::remote::View>,
     /// Whether the panel is looked at with the menu held open, or walked. Whoever shows the panel sets it before `panel`.
     pub stay: crate::stay::Foot,
+    /// The lines of "Is it working?". Whoever shows the panel sets them before `panel` while the settings are in view.
+    pub checks: Vec<crate::check::Line>,
 }
 
 impl Screen {
@@ -224,7 +229,7 @@ impl Screen {
         let mut pieces = layer("spotify_radio_pieces", PARTS[0], PARTS[1]);
         paint_pieces(&mut pieces.canvas, &fonts);
         pieces.version = 1;
-        Some(Screen { fonts, covers, layers: [layer("spotify_radio_panel", PANEL[0], PANEL[1]), pieces], painted_for: String::new(), covers_seen: 0, covers_at: Instant::now(), player: Arc::default(), stay: Default::default() })
+        Some(Screen { fonts, covers, layers: [layer("spotify_radio_panel", PANEL[0], PANEL[1]), pieces], painted_for: String::new(), covers_seen: 0, covers_at: Instant::now(), player: Arc::default(), stay: Default::default(), checks: Vec::new() })
     }
 
     /// Covers that arrived are painted now and then, not one by one.
@@ -256,7 +261,7 @@ impl Screen {
         let listing = browser.detail.as_ref().map(|detail| library.get(&detail.source));
         let view = match (&browser.detail, &listing) {
             (Some(detail), Some(listing)) => format!("{:?} {} {} {}", detail.source, detail.first, listing.rows.len(), listing.done),
-            _ if settings => format!("{lines:?}"),
+            _ if settings => format!("{lines:?} {:?} {:?}", self.checks, browser.check),
             _ if sought.is_some() => sought.as_ref().map(|(found, state)| search_view::painted_for(browser, found, state)).unwrap_or_default(),
             _ if at_home => format!("home {scroll} {}", library.lacks_recent()),
             _ => format!("{} {} {}", browser.tab, browser.first_row(), cards.len()),
@@ -277,19 +282,21 @@ impl Screen {
                     paint_wash(canvas, &self.covers, &detail.head, HEAD_COVER);
                     paint_detail(canvas, &self.fonts, &self.covers, detail, listing, now, accent);
                 }
+                _ if settings && browser.check == At::Page => check_view::paint_page(canvas, &self.fonts, &self.checks),
                 _ => {
                     if let Some(first) = cards.first().filter(|_| at_home) {
                         paint_wash(canvas, &self.covers, &small(first), TILE[1] as u32);
                     } else if playing_page && !now.cover.is_empty() {
                         paint_wash(canvas, &self.covers, &Entry { image: now.cover.clone(), ..Entry::default() }, NOW_COVER);
                     }
-                    paint_tabs(canvas, &self.fonts, browser.tab, accent);
+                    paint_tabs(canvas, &self.fonts, browser.kinds, browser.tab, accent);
                     if settings {
                         paint_settings(canvas, &self.fonts, lines, accent);
+                        check_view::paint_chip(canvas, &self.fonts, &self.checks);
                     } else if let Some((found, state)) = &sought {
                         search_view::paint(canvas, &self.fonts, &self.covers, browser, found, state, accent);
                     } else if playing_page {
-                        paint_playing(canvas, &self.fonts, &self.covers, now, accent);
+                        paint_playing(canvas, &self.fonts, &self.covers, now, accent, &hints.pause);
                     } else if at_home {
                         paint_home(canvas, &self.fonts, &self.covers, &shelves, scroll, library);
                     } else {
@@ -297,7 +304,11 @@ impl Screen {
                     }
                 }
             }
-            let take = if settings && !browser.on_now { "Change" } else { "Select" };
+            let take = match browser.check {
+                At::Chip => "Open",
+                At::Page => "Done",
+                At::Elsewhere => if settings && !browser.on_now { "Change" } else { "Select" },
+            };
             stay_view::paint(canvas, &self.fonts, &self.stay, hints, take, crate::grid::back_word(browser), now.episode, on_song);
             *version += 1;
         }
@@ -314,11 +325,15 @@ impl Screen {
             } else {
                 sprites.extend(nine(ROUND_AT, on_screen(area), FOCUS));
             }
+        } else if browser.check == At::Chip {
+            over.extend(nine(RING_AT, on_screen(grown(check_view::chip_rect(&self.fonts), 5)), WHITE));
+        } else if browser.check == At::Page {
+            // Nothing on it is under a highlight.
         } else if browser.on_now {
             sprites.extend(nine(ROUND_AT, on_screen(NOW.map(|value| value as f32)), FOCUS));
         } else if browser.tabs && browser.detail.is_none() {
             // On the row of kinds, where the D-pad changes the kind.
-            over.extend(nine(RING_AT, on_screen(grown(tab_rect(&self.fonts, browser.tab), 5)), WHITE));
+            over.extend(nine(RING_AT, on_screen(grown(tab_rect(&self.fonts, browser.kinds, browser.tab), 5)), WHITE));
         } else {
             match &browser.detail {
                 Some(detail) => match detail.button {
@@ -499,9 +514,9 @@ fn row_rect(slot: usize) -> [f32; 4] {
     [LEFT as f32, (LIST_TOP + slot as i32 * ROW) as f32, (RIGHT - LEFT) as f32, (ROW - 4) as f32]
 }
 
-fn tab_rect(fonts: &Fonts, tab: usize) -> [f32; 4] {
+fn tab_rect(fonts: &Fonts, kinds: &[usize], tab: usize) -> [f32; 4] {
     let wide = |name: &str| fonts.width(Face::Bold, 19.0, name).round() + 44.0;
-    let x: f32 = ORDER.iter().take_while(|kind| **kind != tab).map(|kind| wide(TABS[*kind]) + 10.0).sum();
+    let x: f32 = kinds.iter().take_while(|kind| **kind != tab).map(|kind| wide(TABS[*kind]) + 10.0).sum();
     [LEFT as f32 + x, TAB_TOP as f32, wide(TABS[tab]), TAB_HEIGHT as f32]
 }
 
@@ -522,11 +537,13 @@ fn paint_now(canvas: &mut Canvas, fonts: &Fonts, covers: &Covers, now: &Now, acc
     let under = (y + NOW_COVER as i32) as f32;
     if now.uri.is_empty() {
         canvas.round([x, y, NOW_COVER as i32, NOW_COVER as i32], 10.0, NO_COVER);
-        logo(canvas, left + (room - 120.0) / 2.0, y as f32 + (room - 120.0) / 2.0, 120.0);
+        sign(canvas, now.app, left + (room - 120.0) / 2.0, y as f32 + (room - 120.0) / 2.0, 120.0);
         let (what, how) = match now.app {
             App::NotUsed => ("Nothing is playing", "Pick something on the right"),
             App::Open => ("Nothing is playing", "Play something in the Spotify app"),
             App::Closed => ("Spotify is not open", "Open Spotify on this PC"),
+            App::WindowOpen => ("Nothing is playing", "Play something in its window"),
+            App::WindowClosed => ("YouTube Music is not open", "Its window opens from here"),
         };
         canvas.text(fonts, Face::Bold, 24.0, left, under + 40.0, WHITE, what);
         canvas.text(fonts, Face::Regular, 18.0, left, under + 70.0, GREY, how);
@@ -558,22 +575,25 @@ fn state_of(now: &Now) -> &'static str {
 /// Home while the Spotify app on this PC is the station's sound and no library is connected: what the app
 /// plays, large, or what to do so that it plays. The bar of how far it is and its clocks are sprites laid
 /// over this.
-fn paint_playing(canvas: &mut Canvas, fonts: &Fonts, covers: &Covers, now: &Now, accent: Color) {
+fn paint_playing(canvas: &mut Canvas, fonts: &Fonts, covers: &Covers, now: &Now, accent: Color, pause: &str) {
     let (left, right, middle) = (LEFT as f32, RIGHT as f32, (LEFT + RIGHT) as f32 / 2.0);
-    let foot = "Your playlists, podcasts and albums appear here once the library is connected in Settings.";
+    let foot = if now.app.is_window() { "YouTube Music gives other programs no library to browse: songs and playlists are picked in its own window." } else { "Your playlists, podcasts and albums appear here once the library is connected in Settings." };
     canvas.text_mid(fonts, Face::Regular, 18.0, middle, PLAYING_FOOT as f32, GREY, foot);
     if now.uri.is_empty() {
+        let opens = format!("{pause} opens its window on this PC. Play something in it, then come back to the game.");
         let (what, how) = match now.app {
             App::Closed => ("Open Spotify on this PC", "The station plays what the Spotify app plays: start the app and pick something in it."),
+            App::WindowClosed => ("Open YouTube Music", opens.as_str()),
+            App::WindowOpen => ("Play something in YouTube Music", "The station plays what the YouTube Music window on this PC plays."),
             _ => ("Play something in the Spotify app", "The station plays what the Spotify app on this PC plays."),
         };
-        logo(canvas, middle - 48.0, (PLAYING_TOP + 56) as f32, 96.0);
+        sign(canvas, now.app, middle - 48.0, (PLAYING_TOP + 56) as f32, 96.0);
         canvas.text_mid(fonts, Face::Bold, 34.0, middle, (PLAYING_TOP + 216) as f32, WHITE, what);
         canvas.text_mid(fonts, Face::Regular, 20.0, middle, (PLAYING_TOP + 256) as f32, GREY, how);
         return;
     }
     canvas.text(fonts, Face::Bold, 24.0, left, (GRID_TOP + 30) as f32, WHITE, "Now playing");
-    let from = "From the Spotify app on this PC";
+    let from = if now.app.is_window() { "From the YouTube Music window on this PC" } else { "From the Spotify app on this PC" };
     canvas.text(fonts, Face::Regular, 16.0, right - fonts.width(Face::Regular, 16.0, from), (GRID_TOP + 30) as f32, GREY, from);
     cover(canvas, covers, &Entry { image: now.cover.clone(), ..Entry::default() }, LEFT, PLAYING_TOP, PLAYING_COVER, 12.0);
     let (x, room) = (PLAYING_TEXT as f32, (RIGHT - PLAYING_TEXT) as f32);
@@ -586,9 +606,9 @@ fn paint_playing(canvas: &mut Canvas, fonts: &Fonts, covers: &Covers, now: &Now,
 }
 
 /// The kinds along the top, the one in view filled.
-fn paint_tabs(canvas: &mut Canvas, fonts: &Fonts, chosen: usize, accent: Color) {
-    for (tab, name) in TABS.iter().enumerate() {
-        let area = tab_rect(fonts, tab);
+fn paint_tabs(canvas: &mut Canvas, fonts: &Fonts, kinds: &[usize], chosen: usize, accent: Color) {
+    for (tab, name) in kinds.iter().map(|kind| (*kind, TABS[*kind])) {
+        let area = tab_rect(fonts, kinds, tab);
         canvas.round(rect(area), TAB_HEIGHT as f32 / 2.0, if tab == chosen { accent } else { CHIP });
         canvas.text_mid(fonts, Face::Bold, 19.0, area[0] + area[2] / 2.0, area[1] + 27.0, if tab == chosen { BLACK } else { WHITE }, name);
     }
@@ -895,6 +915,11 @@ fn drawn_once(key: (&'static str, u32), draw: impl FnOnce() -> RgbaImage) -> Arc
     let image = Arc::new(draw());
     drawn.push((key, image.clone()));
     image
+}
+
+/// The station's own sign, or with the YouTube Music window as its source that one's.
+fn sign(canvas: &mut Canvas, app: App, x: f32, y: f32, size: f32) {
+    if app.is_window() { crate::ytmusic::draw_sign(canvas, x, y, size) } else { logo(canvas, x, y, size) }
 }
 
 /// A green disc with three level bars: the station's own sign.
