@@ -8,6 +8,8 @@ and keep driving. A free, open-source mod for the PC version.**
 
 **[Website](https://menfaman.github.io/auxvi/)** · **[Download](https://github.com/MenfaMAN/auxvi/releases/latest)** · [Install](#install) · [What you get](#what-you-get) · [Controls](#controls)
 
+**[Watch the film (36 s)](https://youtu.be/XpLhEGxYDTk)** · [Saving a song from the radio (12 s)](https://youtube.com/shorts/YO6rfU5Qx7M)
+
 ![AuxVI: your Spotify library with covers, under GTA VI's radio menu](docs/media/home.jpg)
 
 Most Spotify mods add a station that plays whatever the desktop app is playing: to change the playlist you
