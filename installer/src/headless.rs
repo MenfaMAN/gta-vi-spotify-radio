@@ -15,7 +15,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const USAGE: &str = "Spotify-for-GTA-VI-Setup.exe                 opens the window
+const USAGE: &str = "AuxVI-Setup.exe                 opens the window
   --folder <game folder>                       opens the window on that folder
   --check <game folder>                        prints what is there and what to do next
   --install <game folder> --accept-disclaimer  installs or updates (the game must be closed)
@@ -282,16 +282,16 @@ mod tests {
         let (code, lines) = run_with(&["--install", &place, "--accept-disclaimer"], false);
         assert_eq!(code, 0, "{lines}");
         assert!(lines.contains("NOTE: vise.ini now keeps frame generation on."));
-        assert!(lines.contains("OK: Spotify for GTA VI 1.0.0 is installed.\n"));
+        assert!(lines.contains("OK: AuxVI 1.0.0 is installed.\n"));
         assert!(lines.ends_with("go to the Spotify tile.\n"));
 
         let (code, lines) = run_with(&["--check", &place], false);
         assert_eq!(code, 0, "{lines}");
-        assert!(lines.contains("OK: Spotify for GTA VI 1.0.0 is installed."));
+        assert!(lines.contains("OK: AuxVI 1.0.0 is installed."));
 
         let (code, lines) = run_with(&["--remove", &place], false);
         assert_eq!(code, 0, "{lines}");
-        assert!(lines.contains("OK: Spotify for GTA VI is removed. Your settings and your login are kept."));
+        assert!(lines.contains("OK: AuxVI is removed. Your settings and your login are kept."));
         assert_eq!(folder.snapshot(), before);
     }
 
@@ -308,7 +308,7 @@ mod tests {
     #[test]
     fn the_version_inside_is_told() {
         let (code, lines) = run_with(&["--version"], false);
-        assert_eq!((code, lines.as_str()), (0, "OK: Spotify for GTA VI 1.0.0 is inside this installer.\n"));
+        assert_eq!((code, lines.as_str()), (0, "OK: AuxVI 1.0.0 is inside this installer.\n"));
         let mut lines = Vec::new();
         let code = execute(Command::Version, &Payload { version: "", files: &[] }, false, &mut Out(&mut lines));
         assert_eq!(code, 5);

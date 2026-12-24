@@ -15,7 +15,7 @@ const INVALID_ARGUMENT: i32 = 1;
 const ABI_MAJOR: u16 = 1;
 const ABI_MINOR: u16 = 0;
 
-const NAME: &str = "Spotify for GTA VI";
+const NAME: &str = "AuxVI";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const AUTHOR: &str = "mat.nikola";
 

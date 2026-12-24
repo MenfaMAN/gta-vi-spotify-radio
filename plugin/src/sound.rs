@@ -34,6 +34,11 @@ impl Sound {
         Sound { own, app, from_app: AtomicBool::new(false) }
     }
 
+    /// The own player is not started at all (the demo with sound): the app serves from the first moment.
+    pub fn from_the_app(&self) {
+        self.from_app.store(true, Ordering::Relaxed);
+    }
+
     /// The own player: what is set up on the Settings page.
     pub fn own(&self) -> &Arc<Soloist> {
         &self.own

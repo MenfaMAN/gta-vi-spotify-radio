@@ -18,16 +18,13 @@ pub const ACCENTS: [(&str, Color); 6] = [
     ("Gold", [245, 200, 40, 255]),
     ("White", [236, 236, 236, 255]),
 ];
-/// A trigger kept down: whether it walks on by itself, after how many milliseconds and then how often.
-pub const REPEATS: [(&str, Option<(u64, u64)>); 3] = [("Off", None), ("Slow", Some((700, 280))), ("Fast", Some((450, 130)))];
 /// Whose words go on the game's subtitle line: the name, then whether a podcast's episodes and whether songs.
 /// Songs come second: their words are asked of a service outside (LRCLIB), so the listener switches them on.
 pub const WORDS: [(&str, bool, bool); 4] = [("Podcasts", true, false), ("Podcasts and songs", true, true), ("Songs", false, true), ("Off", false, false)];
-/// The panel kept open (LT and RT together) after the radio menu's button is let go, to be walked with the D-pad: not
-/// at all, for this many seconds without a press, or until it is closed.
-pub const STAYS: [(&str, Option<Option<u64>>); 5] = [("Off", None), ("10 s", Some(Some(10))), ("20 s", Some(Some(20))), ("40 s", Some(Some(40))), ("Until closed", Some(None))];
+/// The listener is in the panel: for how many seconds without a press it stays, or until it is closed.
+pub const STAYS: [(&str, Option<u64>); 4] = [("5 s", Some(5)), ("10 s", Some(10)), ("20 s", Some(20)), ("Until closed", None)];
 /// The rows of the page that are settings, in order (the account's rows come before them).
-pub const ROWS: usize = 6;
+pub const ROWS: usize = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Prefs {
@@ -36,7 +33,6 @@ pub struct Prefs {
     pub boost: usize,
     pub glass: usize,
     pub accent: usize,
-    pub repeat: usize,
     /// Which of `STAYS`.
     pub stay: usize,
 }
@@ -56,7 +52,7 @@ impl Prefs {
     pub fn first(subtitles: bool, gain: f32) -> Prefs {
         let boost = (0..BOOSTS.len()).min_by(|a, b| (BOOSTS[*a].1 - gain).abs().total_cmp(&(BOOSTS[*b].1 - gain).abs())).unwrap_or(0);
         // Songs' lyrics are off until asked for.
-        Prefs { words: if subtitles { 0 } else { WORDS.len() - 1 }, boost, glass: 2, accent: 0, repeat: 1, stay: 2 }
+        Prefs { words: if subtitles { 0 } else { WORDS.len() - 1 }, boost, glass: 2, accent: 0, stay: 1 }
     }
 
     /// What the listener set, from `file`; what it does not say stays as in `first`.
@@ -74,7 +70,6 @@ impl Prefs {
                 "boost" => prefs.boost = among(&BOOSTS.map(|(name, _)| name)).unwrap_or(prefs.boost),
                 "glass" => prefs.glass = among(&GLASS.map(|(name, _)| name)).unwrap_or(prefs.glass),
                 "accent" => prefs.accent = among(&ACCENTS.map(|(name, _)| name)).unwrap_or(prefs.accent),
-                "repeat" => prefs.repeat = among(&REPEATS.map(|(name, _)| name)).unwrap_or(prefs.repeat),
                 "stay" => prefs.stay = among(&STAYS.map(|(name, _)| name)).unwrap_or(prefs.stay),
                 _ => {}
             }
@@ -84,12 +79,11 @@ impl Prefs {
 
     pub fn save(&self, file: &Path) -> bool {
         let text = format!(
-            "subtitles = {}\nboost = {}\nglass = {}\naccent = {}\nrepeat = {}\nstay = {}\n",
+            "subtitles = {}\nboost = {}\nglass = {}\naccent = {}\nstay = {}\n",
             WORDS[self.words].0,
             BOOSTS[self.boost].0,
             GLASS[self.glass].0,
             ACCENTS[self.accent].0,
-            REPEATS[self.repeat].0,
             STAYS[self.stay].0
         );
         std::fs::write(file, text).is_ok()
@@ -102,8 +96,7 @@ impl Prefs {
             row("Volume boost", BOOSTS[self.boost].0, "Spotify plays quieter than the game's own stations: this makes up for it."),
             row("Panel", GLASS[self.glass].0, "How much of the game shows through this panel."),
             Row { title: "Colour", value: ACCENTS[self.accent].0, about: "The colour of what is chosen, playing or switched on.", colours: true },
-            row("Held trigger", REPEATS[self.repeat].0, "Whether a trigger kept down walks on through the library, and how fast. It speeds up after a second."),
-            row("Stay open", STAYS[self.stay].0, "LT and RT together keep this panel up with the D-pad let go, to move in it with the D-pad: how long without a press."),
+            row("Closes by itself", STAYS[self.stay].0, "With a keyboard: how long this panel stays without a press. On a controller it stays while you hold Left."),
         ]
     }
 
@@ -114,8 +107,7 @@ impl Prefs {
             1 => self.boost = (self.boost + 1) % BOOSTS.len(),
             2 => self.glass = (self.glass + 1) % GLASS.len(),
             3 => self.accent = (self.accent + 1) % ACCENTS.len(),
-            4 => self.repeat = (self.repeat + 1) % REPEATS.len(),
-            5 => self.stay = (self.stay + 1) % STAYS.len(),
+            4 => self.stay = (self.stay + 1) % STAYS.len(),
             _ => return None,
         }
         let rows = self.rows();
@@ -144,12 +136,8 @@ impl Prefs {
         ACCENTS[self.accent].1
     }
 
-    pub fn repeat(&self) -> Option<(u64, u64)> {
-        REPEATS[self.repeat].1
-    }
-
-    /// Whether the panel can be kept open (None: no), and for how many seconds without a press (None: until closed).
-    pub fn stay(&self) -> Option<Option<u64>> {
+    /// For how many seconds without a press the panel stays; None: until closed.
+    pub fn stay(&self) -> Option<u64> {
         STAYS[self.stay].1
     }
 }
@@ -161,8 +149,8 @@ mod tests {
     #[test]
     fn what_was_set_is_kept_and_read_back_and_a_spoilt_file_changes_nothing() {
         let first = Prefs::first(true, 3.0);
-        assert_eq!(first, Prefs { words: 0, boost: 1, glass: 2, accent: 0, repeat: 1, stay: 2 });
-        assert_eq!((first.stay(), Prefs { stay: 0, ..first }.stay(), Prefs { stay: 4, ..first }.stay()), (Some(Some(20)), None, Some(None)));
+        assert_eq!(first, Prefs { words: 0, boost: 1, glass: 2, accent: 0, stay: 1 });
+        assert_eq!((first.stay(), Prefs { stay: 3, ..first }.stay()), (Some(10), None));
         assert!(first.episodes() && !first.songs());
         let off = Prefs::first(false, 3.0);
         assert!(!off.episodes() && !off.songs());
@@ -175,11 +163,12 @@ mod tests {
             assert!(prefs.step(row).is_some());
         }
         assert_eq!(prefs.step(ROWS), None);
-        assert_eq!(prefs, Prefs { words: 1, boost: 2, glass: 3, accent: 1, repeat: 2, stay: 3 });
+        assert_eq!(prefs, Prefs { words: 1, boost: 2, glass: 3, accent: 1, stay: 2 });
         assert!(prefs.episodes() && prefs.songs());
         assert!(prefs.save(&file));
         assert_eq!(Prefs::load(&file, first), prefs);
-        std::fs::write(&file, "accent = Purple\nboost\nglass = solid\nsomething = else\n").unwrap();
+        // With what 0.4.0 wrote and is no more among it.
+        std::fs::write(&file, "accent = Purple\nboost\nglass = solid\nsomething = else\nrepeat = Off\nstay = 40 s\n").unwrap();
         assert_eq!(Prefs::load(&file, first), Prefs { glass: 0, ..first });
         // What an earlier version wrote, and each of the names.
         std::fs::write(&file, "subtitles = on\n").unwrap();
@@ -197,14 +186,12 @@ mod tests {
     fn every_value_comes_round_again_and_is_said() {
         let mut prefs = Prefs::first(true, 0.0);
         assert_eq!(prefs.step(1).as_deref(), Some("Volume boost: +3 dB"));
-        assert_eq!((prefs.gain(), prefs.ground(), prefs.colour(), prefs.repeat()), (3.0, 150, ACCENTS[0].1, Some((700, 280))));
+        assert_eq!((prefs.gain(), prefs.ground(), prefs.colour()), (3.0, 150, ACCENTS[0].1));
         for _ in 0..ACCENTS.len() {
             prefs.step(3);
         }
         assert_eq!(prefs.accent, 0);
-        assert_eq!(prefs.step(4).as_deref(), Some("Held trigger: Fast"));
-        assert_eq!(prefs.step(4).as_deref(), Some("Held trigger: Off"));
-        assert_eq!(prefs.repeat(), None);
+        assert_eq!(prefs.step(4).as_deref(), Some("Closes by itself: 20 s"));
         assert!(prefs.rows().iter().all(|row| row.about.ends_with('.')) && prefs.rows()[3].colours);
     }
 }

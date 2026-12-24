@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use image::RgbaImage;
 
-use crate::browse::{Browser, COLUMNS, Detail, GRID_ROWS, HOME, Kind, LIST_ROWS, SETTINGS, SHELF, Shelf, TABS, TILE_COLUMNS, home, kind_of, shelf_of};
+use crate::browse::{Browser, COLUMNS, Detail, GRID_ROWS, HOME, Kind, LIST_ROWS, ORDER, SETTINGS, SHELF, Shelf, TABS, TILE_COLUMNS, home, kind_of, shelf_of};
 use crate::covers::Covers;
 use crate::cues;
 use crate::library::{Library, Listing};
@@ -140,14 +140,13 @@ pub struct Sprite {
     pub part: [f32; 4],
 }
 
-/// The names of the buttons or keys, for the line that says what they do.
+/// The names of the buttons or keys that have a place of their own, for the line that says what they do.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Hints {
-    pub moves: [String; 2],
+    /// What takes: A, or Enter.
     pub take: String,
-    pub back: String,
-    /// What is held with the moving buttons for the next two; empty when they have keys of their own.
-    pub hold: [String; 2],
+    /// A keyboard's own keys for pausing, for the previous and next, and for the volume.
+    pub pause: String,
     pub track: [String; 2],
     pub volume: [String; 2],
     /// What was just done, said in their place for a moment. Empty: the buttons.
@@ -194,8 +193,11 @@ pub fn lines(account: &[setup::Row; 2], prefs: &Prefs) -> Vec<Line> {
 
 impl Hints {
     pub fn pad() -> Hints {
-        let triggers = ["LT".to_string(), "RT".to_string()];
-        Hints { moves: triggers.clone(), take: "X".into(), back: "Y".into(), hold: ["X".into(), "Y".into()], track: triggers.clone(), volume: triggers, said: String::new() }
+        Hints { take: "A".into(), pause: "X".into(), track: Default::default(), volume: Default::default(), said: String::new() }
+    }
+
+    pub fn keyboard(pause: String, track: [String; 2], volume: [String; 2]) -> Hints {
+        Hints { take: "Enter".into(), pause, track, volume, said: String::new() }
     }
 }
 
@@ -210,7 +212,7 @@ pub struct Screen {
     /// The player's side as last read from Spotify: shuffle and repeat, what comes next, the devices.
     /// Whoever shows the panel sets it before `panel`.
     pub player: Arc<crate::remote::View>,
-    /// What the foot says about keeping the panel open. Whoever shows the panel sets it before `panel`.
+    /// Whether the panel is looked at with the menu held open, or walked. Whoever shows the panel sets it before `panel`.
     pub stay: crate::stay::Foot,
 }
 
@@ -261,7 +263,7 @@ impl Screen {
         };
         // The devices' page, and whether the listener is on a song that a long press would queue.
         let (on_devices, on_song) = (browser.device.is_some(), crate::queue::song_on(browser, library).is_some());
-        let painted_for = format!("{view} {} {} {} {} {} {} {} {:?} {playing_page} {hints:?} {accent:?} {} {on_devices} {on_song} {:?} {}", settings && !browser.on_now, library.version(), now.uri, now.paused, now.shuffle, now.cover, now.episode, now.app, self.player.version, self.stay, crate::grid::at_the_top(browser));
+        let painted_for = format!("{view} {} {} {} {} {} {} {} {:?} {playing_page} {hints:?} {accent:?} {} {on_devices} {on_song} {:?} {}", settings && !browser.on_now, library.version(), now.uri, now.paused, now.shuffle, now.cover, now.episode, now.app, self.player.version, self.stay, crate::grid::back_word(browser));
         if painted_for != self.painted_for || fresh {
             self.painted_for = painted_for;
             let Layer { canvas, version, .. } = &mut self.layers[PAGE];
@@ -296,20 +298,16 @@ impl Screen {
                 }
             }
             let take = if settings && !browser.on_now { "Change" } else { "Select" };
-            // Staying open, the panel has buttons of its own, and B closes it where nothing is left to go back from.
-            let back = if crate::grid::at_the_top(browser) { "Close" } else { browser.back_goes_to() };
-            if !stay_view::paint(canvas, &self.fonts, &self.stay, hints, take, back, now.episode, on_song) {
-                paint_hints(canvas, &self.fonts, hints, take, browser.back_goes_to(), now.episode);
-                crate::queue::paint_hint(canvas, &self.fonts, hints, on_song);
-                stay_view::offer(canvas, &self.fonts, &self.stay);
-            }
+            stay_view::paint(canvas, &self.fonts, &self.stay, hints, take, crate::grid::back_word(browser), now.episode, on_song);
             *version += 1;
         }
 
         let on_screen = |[x, y, w, h]: [f32; 4]| [PANEL_AT[0] + x, PANEL_AT[1] + y, w, h];
         let mut sprites = nine(ROUND_AT, on_screen([0.0, 0.0, PANEL[0] as f32, PANEL[1] as f32]), [GROUND[0], GROUND[1], GROUND[2], look.ground]);
         let mut over = Vec::new();
-        if let Some((area, ring)) = crate::modes::focus(browser) {
+        if matches!(self.stay, crate::stay::Foot::Peek { .. }) {
+            // Looked at from outside: nothing is under a highlight yet.
+        } else if let Some((area, ring)) = crate::modes::focus(browser) {
             // On a chip above what is playing (a ring around it), or on a device of the devices' page.
             if ring {
                 over.extend(nine(RING_AT, on_screen(area), WHITE));
@@ -503,7 +501,7 @@ fn row_rect(slot: usize) -> [f32; 4] {
 
 fn tab_rect(fonts: &Fonts, tab: usize) -> [f32; 4] {
     let wide = |name: &str| fonts.width(Face::Bold, 19.0, name).round() + 44.0;
-    let x: f32 = TABS[..tab].iter().map(|name| wide(name) + 10.0).sum();
+    let x: f32 = ORDER.iter().take_while(|kind| **kind != tab).map(|kind| wide(TABS[*kind]) + 10.0).sum();
     [LEFT as f32 + x, TAB_TOP as f32, wide(TABS[tab]), TAB_HEIGHT as f32]
 }
 
@@ -817,39 +815,6 @@ fn paint_detail(canvas: &mut Canvas, fonts: &Fonts, covers: &Covers, detail: &De
             canvas.round([end as i32 + 14, y + 44, 110, 4], 2.0, [90, 90, 90, 255]);
             canvas.round([end as i32 + 14, y + 44, (110.0 * row.heard) as i32, 4], 2.0, accent);
         }
-    }
-}
-
-/// The line along the bottom: which button does what here.
-fn paint_hints(canvas: &mut Canvas, fonts: &Fonts, hints: &Hints, take: &str, back: &str, episode: bool) {
-    canvas.fill([24, HINTS_TOP, PANEL[0] as i32 - 48, 1], EDGE);
-    let (top, baseline) = ((HINTS_TOP + 28) as f32, (HINTS_TOP + 48) as f32);
-    if !hints.said.is_empty() {
-        let said: String = hints.said.chars().take(SAID_LETTERS).collect();
-        canvas.text_mid(fonts, Face::Bold, 18.0, PANEL[0] as f32 / 2.0, baseline, WHITE, &said);
-        return;
-    }
-    let track = if episode { "Episode" } else { "Track" };
-    fn one(name: &str) -> Vec<&str> {
-        vec![name]
-    }
-    fn two(names: &[String; 2]) -> Vec<&str> {
-        vec![names[0].as_str(), names[1].as_str()]
-    }
-    let entries = [("", two(&hints.moves), "Move"), ("", one(&hints.take), take), ("", one(&hints.back), back), (hints.hold[0].as_str(), two(&hints.track), track), (hints.hold[1].as_str(), two(&hints.volume), "Volume")];
-    let mut x = 40.0;
-    for (hold, names, does) in entries {
-        if !hold.is_empty() {
-            x = canvas.text(fonts, Face::Regular, 16.0, x, baseline, GREY, "Hold") + 8.0;
-            key(canvas, fonts, hold, x, top);
-            x += key_width(fonts, hold) + 6.0;
-            x = canvas.text(fonts, Face::Bold, 16.0, x, baseline, GREY, "+") + 6.0;
-        }
-        for name in names {
-            key(canvas, fonts, name, x, top);
-            x += key_width(fonts, name) + 6.0;
-        }
-        x = canvas.text(fonts, Face::Bold, 17.0, x + 4.0, baseline, WHITE, does) + 40.0;
     }
 }
 

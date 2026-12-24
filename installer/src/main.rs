@@ -1,4 +1,4 @@
-//! The set-up program of Spotify for GTA VI: one window, or a few commands without one.
+//! The set-up program of AuxVI: one window, or a few commands without one.
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
 mod canvas;

@@ -49,6 +49,16 @@ pub fn show(text: &str, ms: u32) -> u32 {
     handle
 }
 
+/// Shows a song's line: the station's name in green, the words in italics and light yellow, so that nobody takes
+/// them for something said in the game. `~italic~`, and that COLOR_YELLOW is the light one: seen on 1.0.2.1.
+pub fn show_sung(station: &str, text: &str, ms: u32) -> u32 {
+    show(&sung(station, text), ms)
+}
+
+pub fn sung(station: &str, text: &str) -> String {
+    format!("~COLOR_GREEN~{station}:~s~ ~COLOR_YELLOW~~italic~{text}")
+}
+
 /// Shows `text` as said by `speaker`, the way the game writes its own speaker lines: the name in a colour,
 /// a colon, the text (`~HC_0x%08x~%s:~s~ %s` in `SubtitleData::AddSubtitleSpeaker`, where the number is the
 /// hash of a colour's name; `~COLOR_NAME~` is the same colour by its name). `color` is such a name without

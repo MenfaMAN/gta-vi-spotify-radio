@@ -16,7 +16,7 @@ use serde_json::Value;
 use crate::cues::{self, Cue};
 
 const SERVICE: &str = "https://lrclib.net/api";
-const AGENT: &str = concat!("Spotify-for-GTA-VI/", env!("CARGO_PKG_VERSION"), " (a car radio mod; lyrics on the subtitle line)");
+const AGENT: &str = concat!("AuxVI/", env!("CARGO_PKG_VERSION"), " (a car radio mod; lyrics on the subtitle line)");
 const TIMEOUT: Duration = Duration::from_secs(10);
 /// A song of which LRCLIB had nothing is asked for again after this long.
 const ASK_AGAIN: Duration = Duration::from_secs(14 * 24 * 3600);
@@ -101,7 +101,7 @@ impl Lyrics {
 /// What plays in the Spotify app on the PC is known by its names alone ("app:title / artist / album"):
 /// it is kept under a number made of them.
 fn file_name(uri: &str) -> Option<String> {
-    if let Some(names) = uri.strip_prefix("app:") {
+    if let Some(names) = uri.strip_prefix("app:").or_else(|| uri.strip_prefix("demo:")) {
         let number = names.bytes().fold(0xcbf2_9ce4_8422_2325u64, |sum, byte| (sum ^ byte as u64).wrapping_mul(0x0000_0100_0000_01b3));
         return (!names.trim().is_empty()).then(|| format!("app-{number:016x}"));
     }

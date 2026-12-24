@@ -19,8 +19,6 @@ pub struct Config {
     pub volume_up: u32,
     /// With the radio menu open: back, and on the grid the next kind.
     pub panel: u32,
-    /// With the radio menu open: keeps the panel on screen with the menu's key let go.
-    pub keep: u32,
     pub tune_in: u32,
     /// Milliseconds after the last letter of a search until Spotify is asked.
     pub search_pause: u64,
@@ -62,6 +60,8 @@ pub struct Config {
     /// The demo's library with something of it made out to play, and no Spotify at all: for a look at the
     /// panel before an account is set up, and for screenshots.
     pub demo: bool,
+    /// With the demo: what the Spotify app on this PC plays is heard on the station, for filming.
+    pub demo_sound: bool,
     /// Until the own player is set up, the station plays what the Spotify app on this PC plays.
     pub spotify_app: bool,
     /// The Spotify app on the game's phone: a tile on its home screen.
@@ -92,9 +92,6 @@ pub struct Config {
     pub phone_hide: i32,
     pub phone_top: i32,
     pub phone_poke: [u64; 5],
-    /// How the home screen's focus is walked back to our tile after Back: the control sets pressed in (bits
-    /// 0 to 2) and, from 8 on, the front end's actions in place of the menus'. 0: it is not walked.
-    pub phone_nav: u32,
     /// While the app is open the game lists prompts of ours (SELECT, BACK) where the home screen's were.
     pub phone_prompts: bool,
     /// Debug: four marks well inside the glass instead of the card, so that the glass's own edge and
@@ -142,8 +139,6 @@ impl Default for Config {
             volume_down: 0xDB,
             volume_up: 0xDD,
             panel: keys::HOME,
-            // Not Insert: the loader's own menu opens with it (and with F4), and the key never reaches a plugin.
-            keep: 0x2E,
             tune_in: 0x23,
             search_pause: 600,
             seek_seconds: 10.0,
@@ -165,6 +160,7 @@ impl Default for Config {
             other_radios: true,
             spotify_logo: PathBuf::new(),
             demo: false,
+            demo_sound: false,
             spotify_app: true,
             phone: false,
             phone_car: Place::CAR,
@@ -179,7 +175,6 @@ impl Default for Config {
             phone_hide: crate::inside::AS_IT_COMES,
             phone_top: 54,
             phone_poke: [0; 5],
-            phone_nav: 5,
             phone_prompts: true,
             phone_gauge: false,
             phone_lead: 0.0,
@@ -212,9 +207,9 @@ impl Config {
             "#".to_string(),
             "# Keys, working while the station is tuned in. A letter, a digit, or: Comma Period Minus Equals".to_string(),
             "# LeftBracket RightBracket Space Enter Home End Insert Delete PageUp PageDown Left Right Up Down F1..F12.".to_string(),
-            "# Pause. With the radio menu open: take what is chosen.".to_string(),
+            "# Pause.".to_string(),
             format!("play_pause = {}", key(self.play_pause)),
-            "# Back and forward in what plays. With the radio menu open: move through the library.".to_string(),
+            "# Back and forward in what plays.".to_string(),
             format!("back = {}", key(self.back)),
             format!("forward = {}", key(self.forward)),
             format!("seek_seconds = {}", self.seek_seconds),
@@ -223,11 +218,8 @@ impl Config {
             format!("next = {}", key(self.next)),
             format!("volume_down = {}", key(self.volume_down)),
             format!("volume_up = {}", key(self.volume_up)),
-            "# With the radio menu open: back, and on the grid the next kind (Playlists, Podcasts, Albums, Settings).".to_string(),
+            "# Opens the panel (your library) in the car, and closes it. With the radio menu held open the Down arrow goes in\n# too. In it the arrows move, Enter takes, Backspace goes back. On a pad: the D-pad, A and B.".to_string(),
             format!("panel = {}", key(self.panel)),
-            "# With the radio menu open: keeps the panel on screen with the menu's key let go; then the arrows move".to_string(),
-            "# in it, Enter takes and Backspace goes back and closes. On a pad: LT and RT together.".to_string(),
-            format!("keep = {}", key(self.keep)),
             "# Tunes the radio of the car you sit in to the station, without the radio menu.".to_string(),
             format!("tune_in = {}", key(self.tune_in)),
             "# Search: milliseconds after the last letter until Spotify is asked, 100 to 5000.".to_string(),
@@ -300,6 +292,8 @@ impl Config {
             "# yes: the demo's library with something of it made out to play, and no Spotify at all. For a".to_string(),
             "# look at the panel before an account is set up, and for screenshots.".to_string(),
             format!("demo = {}", yes(self.demo)),
+            "# yes: the demo with the sound of the Spotify app on this PC, for filming.".to_string(),
+            format!("demo_sound = {}", yes(self.demo_sound)),
             format!("debug = {}", yes(self.debug)),
             String::new(),
         ]
@@ -334,7 +328,8 @@ fn parse(text: &str) -> (Config, Vec<String>) {
             "volume_up" => key(&mut config.volume_up, &mut unknown),
             "panel" => key(&mut config.panel, &mut unknown),
             "tune_in" => key(&mut config.tune_in, &mut unknown),
-            "keep" => key(&mut config.keep, &mut unknown),
+            // A key of 0.4.0 that is no more: not worth a word in the log.
+            "keep" => {}
             "search_pause" => config.search_pause = value.parse().ok().map_or(config.search_pause, |pause: u64| pause.clamp(100, 5000)),
             "seek_seconds" => config.seek_seconds = value.parse().ok().filter(|seconds| (1.0..=600.0).contains(seconds)).unwrap_or(config.seek_seconds),
             "volume" => config.volume = value.parse().ok().map_or(config.volume, |volume: f32| volume.clamp(-40.0, 10.0)),
@@ -392,7 +387,6 @@ fn parse(text: &str) -> (Config, Vec<String>) {
                     _ => [0; 5],
                 };
             }
-            "phone_nav" => config.phone_nav = value.parse().unwrap_or(5),
             "phone_prompts" => config.phone_prompts = unless_no,
             "phone_hide" => config.phone_hide = value.parse().unwrap_or(crate::inside::AS_IT_COMES),
             "phone_top" => config.phone_top = value.parse().ok().map_or(54, |top: i32| top.clamp(0, 200)),
@@ -407,6 +401,7 @@ fn parse(text: &str) -> (Config, Vec<String>) {
             },
             "other_radios" => config.other_radios = only_yes,
             "demo" => config.demo = only_yes,
+            "demo_sound" => config.demo_sound = only_yes,
             "debug" => config.debug = only_yes,
             _ => unknown.push(line.to_string()),
         }
@@ -420,7 +415,7 @@ mod tests {
 
     #[test]
     fn the_file_written_reads_back_as_itself() {
-        let config = Config { play_pause: keys::SPACE, volume: -3.5, subtitles: false, subtitles_folder: "D:\\Subtitles".into(), debug: true, speaker: "Host".into(), speaker_always: false, speaker_color: "TEAL".into(), spotify: false, spotify_folder: "F:\\Soloist".into(), spotify_volume: 60, spotify_gain: -2.5, other_radios: false, spotify_logo: "D:\\Art\\mine.png".into(), demo: true, spotify_app: false, phone: false, phone_car: Place { x: 0.7, y: 0.5, w: 0.2, h: 0.6, turn: -2.5 }, phone_foot: Place { turn: 12.0, ..Place::FOOT }, phone_card: true, phone_track: false, phone_pane: Pane { middle: [0.0, 0.004, 0.01], right: [0.035, 0.0, 0.0], up: [0.0, 0.0, 0.07] }, ..Config::default() };
+        let config = Config { play_pause: keys::SPACE, volume: -3.5, subtitles: false, subtitles_folder: "D:\\Subtitles".into(), debug: true, speaker: "Host".into(), speaker_always: false, speaker_color: "TEAL".into(), spotify: false, spotify_folder: "F:\\Soloist".into(), spotify_volume: 60, spotify_gain: -2.5, other_radios: false, spotify_logo: "D:\\Art\\mine.png".into(), demo: true, demo_sound: true, spotify_app: false, phone: false, phone_car: Place { x: 0.7, y: 0.5, w: 0.2, h: 0.6, turn: -2.5 }, phone_foot: Place { turn: 12.0, ..Place::FOOT }, phone_card: true, phone_track: false, phone_pane: Pane { middle: [0.0, 0.004, 0.01], right: [0.035, 0.0, 0.0], up: [0.0, 0.0, 0.07] }, ..Config::default() };
         assert_eq!(parse(&config.write()), (config, Vec::new()));
         assert_eq!(parse(&Config::default().write()), (Config::default(), Vec::new()));
     }

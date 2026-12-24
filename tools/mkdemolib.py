@@ -32,8 +32,8 @@ PLAYLISTS = {
         ("Take It Easy", "Eagles"), ("Sweet Home Alabama", "Lynyrd Skynyrd"), ("Fortunate Son", "Creedence Clearwater Revival"), ("Mr. Blue Sky", "Electric Light Orchestra"),
     ],
     "Psychedelic Highway": [
-        ("Let It Happen", "Tame Impala"), ("The Less I Know the Better", "Tame Impala"), ("Borderline", "Tame Impala"), ("Feels Like We Only Go Backwards", "Tame Impala"),
-        ("Elephant", "Tame Impala"), ("Electric Feel", "MGMT"), ("Kids", "MGMT"), ("Chamber of Reflection", "Mac DeMarco"),
+        ("Flower In A Hurricane", "Justice"), ("Let It Happen", "Tame Impala"), ("The Less I Know the Better", "Tame Impala"), ("Borderline", "Tame Impala"), ("Feels Like We Only Go Backwards", "Tame Impala"),
+        ("Electric Feel", "MGMT"), ("Kids", "MGMT"), ("Chamber of Reflection", "Mac DeMarco"),
         ("Instant Crush", "Daft Punk"), ("Midnight City", "M83"), ("Do I Wanna Know?", "Arctic Monkeys"), ("New Person, Same Old Mistakes", "Tame Impala"),
     ],
     CHART: [],
@@ -70,6 +70,7 @@ PLAYLISTS = {
 }
 # The album, who it is by, and how many songs it had when it came out (later editions add more).
 ALBUMS = [
+    ("Grand Theft Auto VI: Original Score", "Justice", 51),
     ("Currents", "Tame Impala", 13), ("If You Can Believe Your Eyes and Ears", "The Mamas & The Papas", 12), ("After Hours", "The Weeknd", 14), ("Rumours", "Fleetwood Mac", 11),
     ("Thriller", "Michael Jackson", 9), ("Random Access Memories", "Daft Punk", 13), ("DAMN.", "Kendrick Lamar", 14), ("Full Moon Fever", "Tom Petty", 12),
 ]

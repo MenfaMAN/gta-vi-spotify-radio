@@ -1,6 +1,6 @@
 # Disclaimer
 
-Read this before you install or use Spotify for GTA VI ("the mod"). Installing or using it means you
+Read this before you install or use AuxVI ("the mod"). Installing or using it means you
 have read it and accept it.
 
 ## Unofficial

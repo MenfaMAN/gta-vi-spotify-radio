@@ -3,14 +3,14 @@ name = "spotify-radio-setup"
 version = "0.1.0"
 edition = "2021"
 license = "AGPL-3.0-only"
-description = "The set-up program of Spotify for GTA VI: one small window that installs, updates and removes the mod."
+description = "The set-up program of AuxVI: one small window that installs, updates and removes the mod."
 build = "build.rs"
 
 # A crate of its own: not a member of the plugin's.
 [workspace]
 
 [[bin]]
-name = "Spotify-for-GTA-VI-Setup"
+name = "AuxVI-Setup"
 path = "src/main.rs"
 
 [dependencies]

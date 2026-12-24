@@ -16,6 +16,8 @@ pub struct Keyboard {
     pad: bool,
     /// The pad's buttons that are down, as we know them from its key events and from reading it.
     pad_bits: u16,
+    /// Which way the right stick is pushed.
+    stick: Option<u32>,
     /// What was already written to the log about the pad, so that it is written once.
     pad_said: PadSaid,
     /// A press Windows showed and the loader not yet, and what Windows showed the frame before.
@@ -23,6 +25,8 @@ pub struct Keyboard {
     lag_before: u16,
     /// The game's radio menu is open, as `menu::Menu` tells it.
     menu: bool,
+    /// Another window is in front: the keyboard is not the game's, the pad still is.
+    away: bool,
 }
 
 #[derive(Default, Clone, Copy, PartialEq)]
@@ -52,6 +56,15 @@ pub const PAD_RB: u32 = 0xC7;
 pub const PAD_LB: u32 = 0xC8;
 pub const PAD_LT: u32 = 0xC9;
 pub const PAD_RT: u32 = 0xCA;
+/// The right stick pushed up, down, right and left, as Windows names them.
+pub const STICK_UP: u32 = 0xD7;
+pub const STICK_DOWN: u32 = 0xD8;
+pub const STICK_RIGHT: u32 = 0xD9;
+pub const STICK_LEFT: u32 = 0xDA;
+pub const STICK: [u32; 4] = [STICK_UP, STICK_DOWN, STICK_RIGHT, STICK_LEFT];
+/// How far of 32767 the stick is pushed to count, and how far it comes back to count as let go.
+const STICK_OUT: i32 = 18_000;
+const STICK_BACK: i32 = 11_000;
 const PAD_FIRST: u32 = 0xC3;
 const PAD_LAST: u32 = 0xDA;
 
@@ -137,17 +150,30 @@ pub extern "C" fn on_key(key: u32, _repeats: u16, _scan: u8, _extended: i32, _al
 impl Keyboard {
     pub fn update(&mut self) {
         let events = std::mem::take(&mut *EVENTS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
-        if !game_in_front() {
-            *self = Keyboard { pad_said: self.pad_said, ..Keyboard::default() };
-            return;
+        // With another window in front the keyboard is that window's. The pad is still the game's (the runner
+        // reads it all the same), so it is still read here: a listener who had typed somewhere else found the
+        // radio menu opening and the panel not coming with it.
+        let away = !game_in_front();
+        if away && !self.away {
+            // Every key counts as let go; what is down on the pad is read anew below.
+            *self = Keyboard { pad_said: self.pad_said, menu: self.menu, ..Keyboard::default() };
         }
+        self.away = away;
+        let events: Vec<(u32, bool)> = if away { Vec::new() } else { events.into_iter().map(|(key, down)| (stand_in(key), down)).collect() };
         let (held_lt, held_rt) = (self.pad_bits & 0x0400 != 0, self.pad_bits & 0x0800 != 0);
         let bits = |(buttons, lt, rt): (u16, u8, u8)| (buttons & 0xF3FF) | if pulled(lt, held_lt) { 0x0400 } else { 0 } | if pulled(rt, held_rt) { 0x0800 } else { 0 };
-        let by_loader = crate::vicehook::pad_state().map(|pad| bits((pad.buttons, pad.left_trigger, pad.right_trigger)));
-        let by_windows = xinput::read().map(bits);
+        let loader = crate::vicehook::pad_state();
+        let by_loader = loader.as_ref().map(|pad| bits((pad.buttons, pad.left_trigger, pad.right_trigger)));
+        let windows = xinput::read();
+        let by_windows = windows.map(|(buttons, lt, rt, _)| bits((buttons, lt, rt)));
+        let stick = windows.map(|(.., sticks)| sticks).or(loader.map(|pad| pad.sticks)).map(|[_, _, x, y]| (x, y));
         // One of them only: the two do not show a press at the same moment, and taken together a short
         // press counted twice.
         let level = by_windows.or(by_loader);
+        if away && level.is_none() {
+            *self = Keyboard { pad_said: self.pad_said, away: true, ..Keyboard::default() };
+            return;
+        }
         let seen = Some((by_loader.is_some(), by_windows.is_some()));
         if self.pad_said.seen != seen {
             self.pad_said.seen = seen;
@@ -160,7 +186,10 @@ impl Keyboard {
         }
         self.note_lag(by_windows, by_loader, Instant::now());
         let before = self.pad_said;
-        let events = self.with_pad(&events, level);
+        let mut events = self.with_pad(&events, level);
+        if let Some(at) = stick {
+            self.with_stick(&mut events, at);
+        }
         if self.pad_said.by_event && !before.by_event {
             crate::vicehook::log("pad: a press arrived as a key event from the loader");
         }
@@ -229,6 +258,19 @@ impl Keyboard {
         all
     }
 
+    /// The right stick's pushes, read from where it stands; the loader's own key events for it are left out.
+    fn with_stick(&mut self, events: &mut Vec<(u32, bool)>, at: (i16, i16)) {
+        if !STICK_KEYS.load(std::sync::atomic::Ordering::Relaxed) {
+            events.retain(|(key, _)| !STICK.contains(key));
+        }
+        let way = pushed(at, self.stick);
+        if way != self.stick {
+            events.extend(self.stick.map(|before| (before, false)));
+            events.extend(way.map(|way| (way, true)));
+            self.stick = way;
+        }
+    }
+
     /// Every press of this frame, those of a key kept down among them.
     #[allow(dead_code)]
     pub fn pressed(&self) -> &[u32] {
@@ -241,6 +283,11 @@ impl Keyboard {
 
     pub fn pad(&self) -> bool {
         self.pad
+    }
+
+    /// The pad is read from Windows itself, past whatever the runner is told.
+    pub fn pad_from_windows(&self) -> bool {
+        self.pad_said.seen.is_some_and(|(_, windows)| windows)
     }
 
     /// The game's radio menu is open: its button is held where the game takes it for the radio.
@@ -319,6 +366,35 @@ fn pulled(value: u8, was_down: bool) -> bool {
     value > if was_down { TRIGGER_UP } else { TRIGGER_DOWN }
 }
 
+/// Debug: U, O, J and L stand in for the right stick pushed up, down, left and right.
+pub static STICK_KEYS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn stand_in(key: u32) -> u32 {
+    const STANDS_IN: [(u32, u32); 4] = [(0x55, STICK_UP), (0x4F, STICK_DOWN), (0x4A, STICK_LEFT), (0x4C, STICK_RIGHT)];
+    if !STICK_KEYS.load(std::sync::atomic::Ordering::Relaxed) {
+        return key;
+    }
+    STANDS_IN.iter().find(|(stands, _)| *stands == key).map_or(key, |(_, stick)| *stick)
+}
+
+/// Which way a stick at `at` (right and up are more) is pushed, given which way it was: one way at a time, the
+/// one it is pushed furthest, so that a thumb a little off the straight is no second press.
+fn pushed((x, y): (i16, i16), before: Option<u32>) -> Option<u32> {
+    let (x, y) = (i32::from(x), i32::from(y));
+    let far = |way: u32| match way {
+        STICK_UP => y,
+        STICK_DOWN => -y,
+        STICK_RIGHT => x,
+        _ => -x,
+    };
+    let most = STICK.into_iter().max_by_key(|way| far(*way))?;
+    match before {
+        // Held on while it is not well back and no other way is clearly meant.
+        Some(way) if far(way) > STICK_BACK && (most == way || far(most) < STICK_OUT || far(most) < far(way) * 3 / 2) => Some(way),
+        _ => (far(most) >= STICK_OUT).then_some(most),
+    }
+}
+
 /// How wide the game's picture is for its height (16 / 9 when it cannot be told).
 pub fn game_shape() -> f32 {
     let mut area = [0i32; 4];
@@ -365,9 +441,10 @@ mod xinput {
     static SLOT: AtomicU32 = AtomicU32::new(u32::MAX);
     static CALLS: AtomicU32 = AtomicU32::new(0);
 
-    /// The buttons down on the first pad Windows has and how far its two triggers are pulled (of 255); None
+    /// The buttons down on the first pad Windows has, how far its triggers are pulled (of 255), its sticks; None
     /// without a pad.
-    pub fn read() -> Option<(u16, u8, u8)> {
+    #[allow(clippy::type_complexity)]
+    pub fn read() -> Option<(u16, u8, u8, [i16; 4])> {
         let get = (*GET.get_or_init(|| unsafe {
             let name: Vec<u16> = "C:\\Windows\\System32\\XInput1_4.dll\0".encode_utf16().collect();
             let module = LoadLibraryW(name.as_ptr());
@@ -379,7 +456,7 @@ mod xinput {
         }))?;
         let ask = |slot: u32| {
             let mut state = State::default();
-            (unsafe { get(slot, &mut state) } == 0).then_some((state.buttons, state.left_trigger, state.right_trigger))
+            (unsafe { get(slot, &mut state) } == 0).then_some((state.buttons, state.left_trigger, state.right_trigger, state.sticks))
         };
         let known = SLOT.load(Ordering::Relaxed);
         if known < SLOTS
@@ -430,6 +507,24 @@ mod tests {
         assert_eq!(keyboard.with_pad(&[(PAD_RT, true)], None), []);
         assert_eq!(keyboard.with_pad(&[(PAD_RT, false)], None), [(PAD_RT, false)]);
         assert!(keyboard.pad_said.by_event);
+    }
+
+    #[test]
+    fn the_right_stick_is_one_press_a_push_and_a_thumb_off_the_straight_is_no_second() {
+        assert_eq!(pushed((0, 0), None), None);
+        assert_eq!(pushed((3000, -14000), None), None, "a stick touched is not pushed");
+        assert_eq!(pushed((9000, -20000), None), Some(STICK_DOWN));
+        assert_eq!(pushed((16000, -15000), Some(STICK_DOWN)), Some(STICK_DOWN), "on its way back, askew");
+        assert_eq!(pushed((2000, -9000), Some(STICK_DOWN)), None);
+        assert_eq!(pushed((32000, -12000), Some(STICK_DOWN)), Some(STICK_RIGHT), "rolled round to the right");
+        let (mut keyboard, mut events) = (Keyboard::default(), vec![(STICK_DOWN, true), (ENTER, true)]);
+        keyboard.with_stick(&mut events, (0, 32767));
+        assert_eq!(events, [(ENTER, true), (STICK_UP, true)], "the loader's word for the stick is not counted too");
+        let mut events = Vec::new();
+        keyboard.with_stick(&mut events, (0, 32000));
+        assert!(events.is_empty());
+        keyboard.with_stick(&mut events, (-32000, 0));
+        assert_eq!(events, [(STICK_UP, false), (STICK_LEFT, true)]);
     }
 
     #[test]

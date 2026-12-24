@@ -225,13 +225,10 @@ impl Inside {
 
     /// The app is closed: the home screen gets its tiles, its name and its picture back. `up`: the phone
     /// is still up (put away, its home screen is gone and the game's script builds it anew next time).
-    /// Says whether the tiles were put back into the home's list (the game then has its focus on the first
-    /// of them). With `name_later` the name under the tiles then stays away, for the caller to show again
-    /// once the focus is where it was.
-    pub fn close(self, up: bool, name_later: bool) -> Closed {
+    pub fn close(self, up: bool) {
         if !up || !game::is_home(self.home) {
             vicehook::log("Spotify: phone: inside: closed with the phone away: the game builds its home screen anew");
-            return Closed { refilled: false, home: 0, name: None };
+            return;
         }
         let picture = game::set_home_wallpaper(self.home, self.wallpaper);
         // Each tile gets its own picture and dot back: found by its number, wherever the game has it now.
@@ -247,36 +244,9 @@ impl Inside {
         let fields: Vec<String> = self.held.iter().filter(|held| held.at != CLOCK && held.before != 0).map(|held| format!("{:x}: {}", held.at, game::poke_home(self.home, held.at, held.size, held.before).is_some())).collect();
         let tiles = self.tiles.map(|count| game::fill_home_list(self.home, game::HOME_TILES, count));
         let second = self.second.map(|count| game::fill_home_list(self.home, game::HOME_SECOND, count));
-        let later = name_later && tiles == Some(true);
-        let name = self.name.filter(|_| !later).map(|shows| game::set_home_shows_name(self.home, shows));
+        let name = self.name.map(|shows| game::set_home_shows_name(self.home, shows));
         let reminders = self.reminders.map(|shows| game::set_home_shows_reminders(self.home, shows));
         vicehook::log(&format!("Spotify: phone: inside: closed after {} pictures; put back: the home's own picture {picture}, its tiles {tiles:?}, {shown} of {} tiles shown again, its second list {second:?}, the name {name:?}, the box of reminders {reminders:?}, the fields {fields:?}", self.given, self.icons.len()));
-        Closed { refilled: tiles == Some(true), home: self.home, name: self.name.filter(|_| later) }
-    }
-}
-
-/// What closing the app left: whether the home's tiles were put back into its list, the home screen, and
-/// whether the name under the tiles showed when it is still to be shown again.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Closed {
-    pub refilled: bool,
-    pub home: u64,
-    pub name: Option<u8>,
-}
-
-impl Closed {
-    /// The name under the tiles is kept away (the game's script shows it at every move of the focus).
-    pub fn keep_name_away(&self) {
-        if self.name.is_some() && game::home_shows_name(self.home).is_some_and(|shows| shows != 0) {
-            game::set_home_shows_name(self.home, 0);
-        }
-    }
-
-    /// The name under the tiles shows again, as it did before the app was opened.
-    pub fn show_name(&self) {
-        if let Some(shows) = self.name {
-            game::set_home_shows_name(self.home, shows);
-        }
     }
 }
 

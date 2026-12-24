@@ -83,7 +83,7 @@ fn failed(step: &str) -> String {
 /// many are expected (0 when the server does not say).
 pub fn download(progress: &mut dyn FnMut(u64, u64)) -> Result<Vec<u8>, String> {
     const LIMIT: usize = 64 << 20;
-    let (agent, host, path, verb) = (wide("Spotify-for-GTA-VI-Setup"), wide(HOST), wide(PATH), wide("GET"));
+    let (agent, host, path, verb) = (wide("AuxVI-Setup"), wide(HOST), wide(PATH), wide("GET"));
     // SAFETY: every text ends in a zero and outlives its call, every handle is checked before
     // use and closed by `Handle`, and every buffer is passed with its own length.
     unsafe {

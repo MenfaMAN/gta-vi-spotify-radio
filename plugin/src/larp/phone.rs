@@ -471,20 +471,6 @@ pub fn prompt_gone(id: u32) {
     }
 }
 
-/// PAD::SET_CONTROL_VALUE_NEXT_FRAME(set, action, value): the game takes the action as pressed that far in
-/// its next frame.
-const SET_CONTROL_VALUE: u64 = 0x045C_4FA1_175D_A798;
-/// The actions the phone's home screen is walked with (up, down, left, right), as the game's menus name
-/// them and as its front end does.
-pub const WALKS: [[&str; 4]; 2] = [["INPUT_GAME_MENU_UP", "INPUT_GAME_MENU_DOWN", "INPUT_GAME_MENU_LEFT", "INPUT_GAME_MENU_RIGHT"], ["INPUT_FRONTEND_UP", "INPUT_FRONTEND_DOWN", "INPUT_FRONTEND_LEFT", "INPUT_FRONTEND_RIGHT"]];
-
-/// One press of `action` for the game's next frame, in each of the control sets whose bit is set in `sets`.
-pub fn press_action(action: &str, sets: u32) {
-    for set in (0..3u64).filter(|set| sets & (1 << set) != 0) {
-        vicehook::native(SET_CONTROL_VALUE, &[set, u64::from(name_hash(action)), u64::from(1.0f32.to_bits())]);
-    }
-}
-
 /// Debug: as `poke_named`, and further: with `follow` the field at `at` is taken as a pointer and the write
 /// goes `follow` bytes into what it points to. `size` 0 writes nothing and gives the 28 words found there
 /// as text (and what of them reads as letters).

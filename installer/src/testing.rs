@@ -111,7 +111,7 @@ pub fn files(version: &str) -> Vec<(&'static str, Vec<u8>)> {
         (PLUGIN, format!("the plugin, version {version}").into_bytes()),
         (TEXTS[0], b"the licence".to_vec()),
         (TEXTS[1], b"# Disclaimer\n\nRead this.\n".to_vec()),
-        (TEXTS[2], format!("Spotify for GTA VI {version}\r\nhttps://example.invalid\r\n").into_bytes()),
+        (TEXTS[2], format!("AuxVI {version}\r\nhttps://example.invalid\r\n").into_bytes()),
     ]
 }
 

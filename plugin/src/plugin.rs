@@ -88,6 +88,7 @@ fn load(module: *mut c_void) {
 }
 
 fn unload(module: *mut c_void) {
+    crate::hold::uninstall();
     vicehook::off_keys(keys::on_key);
     let mut line = LINE.swap(0, Ordering::SeqCst);
     larp::subtitle::clear(&mut line);
@@ -151,12 +152,16 @@ extern "C" fn run() {
         let settings = Settings { folder: folder.clone(), device: config.spotify_device.clone(), start: config.spotify_start.clone(), volume: config.spotify_volume, log_file: folder::data().join(SPOTIFY_LOG) };
         // Until the own player is set up, the Spotify app on this PC is the station's sound.
         let note = folder::data().join(SPOTIFY_APP_NOTE);
-        let app = (config.spotify_app && !config.demo).then(|| Arc::new(Desktop::new(note.clone(), config.spotify_volume, vicehook::log)));
+        let app = (config.spotify_app && (!config.demo || config.demo_sound)).then(|| Arc::new(Desktop::new(note.clone(), config.spotify_volume, vicehook::log)));
         let sound = SPOTIFY.get_or_init(|| Arc::new(Sound::new(Arc::new(Soloist::new(settings, vicehook::log)), app))).clone();
         if !config.demo {
             let (running, capturing) = (sound.own().clone(), sound.own().clone());
             work(move || running.run(&SHUTDOWN));
             work(move || capturing.capture(&SHUTDOWN));
+        } else if config.demo_sound {
+            sound.from_the_app();
+        }
+        if !config.demo || config.demo_sound {
             match sound.app_itself() {
                 Some(app) => {
                     // Should the game end without the plugin's way out, the guard gives the app its volume back.
@@ -189,6 +194,7 @@ extern "C" fn run() {
     // What the plugin holds as it starts: the lists and the player are still coming.
     crate::mem::started();
     let mut keyboard = Keyboard::default();
+    keys::STICK_KEYS.store(config.debug, Ordering::Relaxed);
     let mut menu = Menu::default();
     let mut kept = Kept::default();
     while !SHUTDOWN.load(Ordering::SeqCst) {
@@ -231,8 +237,8 @@ struct Kept {
     described: u32,
     /// Debug: tries made to tune the car in without anyone asking, and when the last one was.
     tune_tries: (u32, Option<Instant>),
-    /// What was last written to the log as heard: the player's own station and the car's.
-    heard: Option<(Option<u32>, Option<u32>)>,
+    /// What was last written to the log as heard.
+    heard: Option<larp::Heard>,
 }
 
 impl Kept {
@@ -268,9 +274,9 @@ impl Kept {
         }
         // Where the two ways of knowing what is heard part (a passenger's seat), the log says so.
         let heard = radio.heard();
-        if self.heard != Some(heard) && (heard.0 != heard.1 || self.heard.is_some_and(|(own, car)| own != car)) {
+        if self.heard != Some(heard) && (heard.0 != heard.1 || heard.2.is_some() || self.heard.is_some_and(|(own, car, carried)| own != car || carried.is_some())) {
             let name = |station: Option<u32>| station.map_or("none".to_string(), |hash| format!("{hash:08x}{}", if ours.contains(&hash) { " (ours)" } else { "" }));
-            vicehook::log(&format!("radio: the player's own station is {}, the car they sit in plays {}", name(heard.0), name(heard.1)));
+            vicehook::log(&format!("radio: the player's own station is {}, the car they sit in plays {}, their headphones {}", name(heard.0), name(heard.1), name(heard.2)));
         }
         self.heard = Some(heard);
         // Debug: the car is tuned in to the first station by itself; once it was on one of ours it is left

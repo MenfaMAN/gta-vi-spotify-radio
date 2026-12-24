@@ -4,7 +4,7 @@ that no folder name of the PC it was built on is left in it.
   python tools/release.py [--wait]      --wait: starts once the game is closed (the build uses every core)
 
 It builds into target/dist (apart from the usual build), looks through the built file for this PC's user
-name and home folder, and writes dist/gta-vi-spotify-radio-<version>.zip with its SHA-256. Nothing is
+name and home folder, and writes dist/auxvi-<version>.zip with its SHA-256. Nothing is
 uploaded.
 """
 import hashlib, os, re, subprocess, sys, time, zipfile
@@ -12,10 +12,11 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
 NAME = "spotify_radio"
-REPO = "MenfaMAN/gta-vi-spotify-radio"
+REPO = "MenfaMAN/auxvi"
 
-INSTALL = """Spotify for GTA VI {version}
+INSTALL = """AuxVI {version}
 https://github.com/{repo}
+Your Spotify library inside GTA VI's radio menu. (Up to 0.4.0 it was called "Spotify for GTA VI".)
 
 Unofficial, and at your own risk: read DISCLAIMER.txt beside this file first. Installing means you accept it.
 
@@ -37,6 +38,7 @@ INSTALL
   4. Open the Spotify app on this PC. Start the game, get in a car, hold the radio button and go to the
      Spotify tile: what the app plays comes out of the car radio (the app is turned down on your
      speakers for as long as you listen there).
+     On foot, with the game's headphones or earbuds on, D-pad Left opens the same radio menu.
   5. For your playlists, albums and podcasts inside the game: go to Settings in the panel under the
      radio menu. Its first two rows lead you through connecting your account, one press at a time
      (Spotify's own player and a key for it, then a login for your library).
@@ -109,7 +111,7 @@ def main():
         f"plugins/{NAME}/DISCLAIMER.txt": (HERE / "DISCLAIMER.md").read_bytes(),
         f"plugins/{NAME}/INSTALL.txt": INSTALL.format(version=version, repo=REPO, name=NAME, tag=tag).replace("\n", "\r\n").encode(),
     }
-    out = HERE / "dist" / f"gta-vi-spotify-radio-{version}.zip"
+    out = HERE / "dist" / f"auxvi-{version}.zip"
     out.parent.mkdir(exist_ok=True)
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as packed:
         for name, content in files.items():

@@ -120,7 +120,8 @@ pub fn compare(one: &str, other: &str) -> Ordering {
 /// The version an unpacked zip names in the first line of its INSTALL.txt.
 fn version_in_install_txt(app: &Path) -> Option<String> {
     let text = fs::read_to_string(app.join(INSTALL_TXT)).ok()?;
-    let word = text.lines().next()?.trim().strip_prefix(TITLE)?.trim();
+    let line = text.lines().next()?.trim();
+    let word = line.strip_prefix(TITLE).or_else(|| line.strip_prefix(FORMER_TITLE))?.trim();
     word.chars().next().filter(char::is_ascii_digit).map(|_| word.to_string())
 }
 
@@ -380,7 +381,7 @@ mod tests {
         let state = look(&folder, false, Some("1.0.0"));
         assert_eq!(marks(&state), [Mark::Ok, Mark::Ok, Mark::Note, Mark::Ok, Mark::Ok, Mark::Ok]);
         assert_eq!(state.action(), Action::Reinstall);
-        assert_eq!(state.checks()[4].text, "Spotify for GTA VI 1.0.0 is installed.");
+        assert_eq!(state.checks()[4].text, "AuxVI 1.0.0 is installed.");
         assert_eq!(state.checks()[5].text, "This installer carries the same version, 1.0.0.");
         assert!(state.next_step().starts_with("All set. Start the game"));
         assert!(state.ready() && state.can_remove() && !state.needs_disclaimer());

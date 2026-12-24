@@ -1,6 +1,6 @@
 //! The panel under the radio menu as the eye sees it: which stop lies above, below, left and right of
-//! which. The triggers walk the panel as one line (`browse`); the D-pad, once the panel stays open
-//! (`stay`), moves over it in four directions, and this says where each press lands.
+//! which. The D-pad moves over it in four directions (`stay`), and this says where each press lands, and
+//! where the button that goes back leads.
 //!
 //! The panel has two sides. On the left the chips (shuffle, repeat, devices) over what is playing. On the
 //! right the row of kinds over what the kind shows: Home's tiles and shelves, a grid of covers, the rows
@@ -11,11 +11,11 @@
 
 use std::sync::Arc;
 
-use crate::browse::{Asked, BUTTONS, Browser, COLUMNS, HOME, Key, LIST_ROWS, SEARCH, SETTINGS, SHELF, Shelf, TABS, TILE_COLUMNS, home};
+use crate::browse::{Asked, BUTTONS, Browser, COLUMNS, HOME, Key, LIST_ROWS, ORDER, SEARCH, SETTINGS, SHELF, Shelf, TILE_COLUMNS, home};
 use crate::devices;
 use crate::library::Library;
 use crate::modes::CHIPS;
-use crate::search::{CELLS, Found, KINDS, OF_A_KIND};
+use crate::search::{self, CELLS, Found, KINDS, SHOWN};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Way {
@@ -144,7 +144,7 @@ fn empty(view: &View) -> bool {
 }
 
 fn lens(found: &Found) -> [usize; KINDS.len()] {
-    std::array::from_fn(|kind| found.kinds[kind].len().min(OF_A_KIND))
+    std::array::from_fn(|kind| found.kinds[kind].len().min(SHOWN))
 }
 
 /// Where the highlight is.
@@ -259,12 +259,17 @@ pub fn step(browser: &mut Browser, way: Way, library: &Library) -> bool {
         (Stop::Now, Way::Up) => to_chip(browser, 0),
         (Stop::Now, Way::Right) => into(browser, &view, false),
         (Stop::Now, _) => {}
-        (Stop::Tab(0), Way::Left) => to_chip(browser, CHIPS - 1),
-        (Stop::Tab(tab), Way::Left) => browser.tab = tab - 1,
-        (Stop::Tab(tab), Way::Right) => browser.tab = (tab + 1).min(TABS.len() - 1),
+        (Stop::Tab(tab), Way::Left | Way::Right) => {
+            let at = ORDER.iter().position(|kind| *kind == tab).unwrap_or(0);
+            match (at, way) {
+                (0, Way::Left) => to_chip(browser, CHIPS - 1),
+                (at, Way::Left) => browser.tab = ORDER[at - 1],
+                (at, _) => browser.tab = ORDER[(at + 1).min(ORDER.len() - 1)],
+            }
+        }
         (Stop::Tab(_), Way::Down) => into(browser, &view, true),
         (Stop::Tab(_), Way::Up) => {}
-        (Stop::Button(0), Way::Left) | (Stop::Row(_), Way::Left) | (Stop::Setting(_), Way::Left) | (Stop::Cell(0), Way::Left) => to_now(browser),
+        (Stop::Button(0), Way::Left) | (Stop::Row(_), Way::Left) | (Stop::Setting(_), Way::Left) => to_now(browser),
         (Stop::Button(_) | Stop::Row(_), way) => {
             let View::Detail(rows) = view else {
                 return false;
@@ -283,7 +288,7 @@ pub fn step(browser: &mut Browser, way: Way, library: &Library) -> bool {
             }
             detail.first = detail.first.clamp((detail.at + 1).saturating_sub(LIST_ROWS), detail.at);
         }
-        (Stop::Setting(0), Way::Up) | (Stop::Cell(_), Way::Up) => to_tabs(browser),
+        (Stop::Setting(0), Way::Up) => to_tabs(browser),
         (Stop::Setting(row), Way::Up) => browser.setting = row - 1,
         (Stop::Setting(row), Way::Down) => browser.setting = (row + 1).min(browser.settings.saturating_sub(1)),
         (Stop::Setting(_), Way::Right) => {}
@@ -298,26 +303,22 @@ pub fn step(browser: &mut Browser, way: Way, library: &Library) -> bool {
                 None => {}
             }
         }
-        (Stop::Cell(_), Way::Left) => {
-            browser.search.press(Key::Previous, library);
-        }
-        (Stop::Cell(cell), Way::Right) => {
-            // The strip's last cell is the arrow down, which is passed over while nothing was found.
-            let found = matches!(&view, View::Search(found) if !found.is_empty());
-            if cell + if found { 1 } else { 2 } < CELLS {
-                browser.search.press(Key::Next, library);
-            }
-        }
-        (Stop::Cell(cell), Way::Down) => {
-            if let View::Search(found) = &view {
-                // The column under the cell, or the nearest one with something in it.
-                let (lens, under) = (lens(found), cell * KINDS.len() / CELLS);
-                let nearest = (0..KINDS.len()).filter(|column| lens[*column] > 0).min_by_key(|column| column.abs_diff(under));
-                if let Some(to) = nearest.and_then(|column| found.places().iter().position(|place| *place == (column, 0))) {
-                    (browser.search.in_results, browser.search.at) = (true, to);
+        (Stop::Cell(cell), way) => match search::beside(cell, way) {
+            Some(to) => browser.search.cell = to,
+            None if way == Way::Left => to_now(browser),
+            None if way == Way::Up => to_tabs(browser),
+            None if way == Way::Down => {
+                if let View::Search(found) = &view {
+                    // Only the space bar is above them, over all of them: the first with something in it.
+                    let lens = lens(found);
+                    let first = (0..KINDS.len()).find(|column| lens[*column] > 0);
+                    if let Some(to) = first.and_then(|column| found.places().iter().position(|place| *place == (column, 0))) {
+                        (browser.search.in_results, browser.search.at) = (true, to);
+                    }
                 }
             }
-        }
+            None => {}
+        },
         (Stop::Found(column, row), way) => {
             let View::Search(found) = &view else {
                 return false;
@@ -354,86 +355,36 @@ pub fn press(browser: &mut Browser, key: Key, library: &Library) -> Asked {
     Asked::Nothing
 }
 
-/// Nothing is opened that the button that goes back would leave (or, on the search's strip, no letter
-/// it would take away): with the panel staying open, it closes the panel here.
-pub fn at_the_top(browser: &Browser) -> bool {
-    let typing = browser.chip.is_none() && browser.searching() && browser.search.back_word().is_some();
-    browser.detail.is_none() && browser.device.is_none() && !typing
-}
-
-/// The cells the strip's groups begin with: the letters, the digits, the space.
-const GROUPS: [usize; 3] = [0, 27, 37];
-
-/// Y kept down with the menu held open: on to the first card of the next row or shelf (a page of rows on
-/// in a list; into what the search found), and after the last one to the first again. From what is
-/// playing, into the library. Gives whether the highlight moved.
-pub fn leap(browser: &mut Browser, library: &Library) -> bool {
-    if browser.device.is_some() {
+/// The button that goes back: out of the devices or of what is opened, from what was found to the letters,
+/// from anywhere else up to the row of kinds. True on the row of kinds: there it leaves the panel.
+pub fn back(browser: &mut Browser) -> bool {
+    if browser.device.take().is_some() {
         return false;
     }
-    let before = browser.place();
-    let view = view(browser, library);
-    if empty(&view) {
+    if browser.detail.take().is_some() {
+        (browser.on_now, browser.tabs, browser.chip) = (false, false, None);
         return false;
     }
-    let outside = browser.chip.is_some() || browser.on_now || browser.tabs;
-    (browser.on_now, browser.tabs, browser.chip) = (false, false, None);
-    match &view {
-        View::Devices(_) => {}
-        View::Cards(lines) => {
-            let on = line_of(lines, browser.at().min(count_of(lines) - 1)).unwrap_or(0);
-            browser.go_to(if outside { 0 } else { lines[(on + 1) % lines.len()].first });
-        }
-        View::Detail(rows) => {
-            if let Some(detail) = &mut browser.detail {
-                match detail.button {
-                    _ if outside || *rows == 0 => {}
-                    Some(_) => (detail.button, detail.at) = (None, detail.at.min(rows - 1)),
-                    None => detail.at = if detail.at + 1 >= *rows { 0 } else { (detail.at + LIST_ROWS).min(rows - 1) },
-                }
-                detail.first = detail.first.clamp((detail.at + 1).saturating_sub(LIST_ROWS), detail.at);
-            }
-        }
-        View::Settings(count) => {
-            if !outside {
-                browser.setting = (browser.setting + 1) % count;
-            }
-        }
-        View::Search(found) => {
-            let search = &mut browser.search;
-            if outside {
-            } else if search.in_results && !found.is_empty() {
-                let places = found.places();
-                let row = places[search.at.min(places.len() - 1)].1;
-                match places.iter().position(|place| place.1 > row) {
-                    Some(next) => search.at = next,
-                    None => search.in_results = false,
-                }
-            } else if !found.is_empty() {
-                (search.in_results, search.at) = (true, 0);
-            } else {
-                search.cell = GROUPS.into_iter().find(|first| *first > search.cell % CELLS).unwrap_or(0);
-            }
-        }
+    if browser.searching() && browser.chip.is_none() && browser.search.in_results {
+        browser.search.in_results = false;
+        return false;
     }
-    browser.place() != before
+    if browser.tabs {
+        return true;
+    }
+    to_tabs(browser);
+    false
 }
 
-/// How long until a trigger kept down walks on again: `every` milliseconds at first, twice as fast once
-/// it has walked for a second, three times after two and a half (never under a twentieth of a second).
-pub fn quicker(every: u64, walked_ms: u64) -> u64 {
-    let by = match walked_ms {
-        0..1000 => 1,
-        1000..2500 => 2,
-        _ => 3,
-    };
-    (every / by).max(50.min(every))
+/// What the button that goes back does here, in a word.
+pub fn back_word(browser: &Browser) -> &'static str {
+    if browser.tabs && browser.detail.is_none() && browser.device.is_none() { "Close" } else { "Back" }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::browse::{PLAYLISTS, Place};
+    use crate::browse::{PLAYLISTS, Place, TABS};
     use crate::library::Source;
     use crate::modes::DEVICES;
     use crate::search::{Hit, What};
@@ -594,7 +545,7 @@ mod tests {
         }
         assert_eq!(stop(&browser, &library), Stop::Card(3));
         press(&mut browser, Key::Take, &library);
-        assert_eq!((stop(&browser, &library), at_the_top(&browser)), (Stop::Button(0), false));
+        assert_eq!((stop(&browser, &library), back_word(&browser)), (Stop::Button(0), "Back"));
         let seen = reached(&mut browser, &library);
         assert_eq!(seen.len(), CHIPS + 1 + BUTTONS + 30);
         assert!((0..30).all(|row| seen.contains(&(PLAYLISTS, Stop::Row(row)))) && seen.contains(&(PLAYLISTS, Stop::Button(1))));
@@ -632,15 +583,15 @@ mod tests {
         assert_eq!((go(&mut browser, &[Down]), go(&mut browser, &[Up]), go(&mut browser, &[Up]), go(&mut browser, &[Up])), (Stop::Card(13), Stop::Card(10), Stop::Card(5), Stop::Card(1)));
         // Above the first row: the row of kinds, where left and right change the kind.
         assert_eq!((go(&mut browser, &[Up]), go(&mut browser, &[Up])), (Stop::Tab(HOME), Stop::Tab(HOME)));
-        assert_eq!((go(&mut browser, &[Right]), browser.tab), (Stop::Tab(PLAYLISTS), PLAYLISTS));
-        assert_eq!(go(&mut browser, &[Right, Right, Right, Right, Right, Right]), Stop::Tab(SEARCH));
-        assert_eq!(go(&mut browser, &[Left, Left, Left, Left]), Stop::Tab(PLAYLISTS));
+        assert_eq!((go(&mut browser, &[Right]), browser.tab), (Stop::Tab(SEARCH), SEARCH));
+        assert_eq!(go(&mut browser, &[Right, Right, Right, Right, Right, Right]), Stop::Tab(SETTINGS));
+        assert_eq!(go(&mut browser, &[Left, Left, Left]), Stop::Tab(PLAYLISTS));
         // Down into the grid, to its last cover and out at its left edge.
         assert_eq!((go(&mut browser, &[Down]), go(&mut browser, &[Right, Right, Right, Right, Right])), (Stop::Card(0), Stop::Card(4)));
         assert_eq!((go(&mut browser, &[Down]), go(&mut browser, &[Down]), go(&mut browser, &[Left, Left, Left])), (Stop::Card(8), Stop::Card(8), Stop::Card(5)));
         assert_eq!((go(&mut browser, &[Left]), go(&mut browser, &[Right])), (Stop::Now, Stop::Card(5)));
         // Left of Home on the row of kinds are the chips; under them what is playing; over it the first.
-        assert_eq!(go(&mut browser, &[Up, Up, Left, Left]), Stop::Chip(DEVICES));
+        assert_eq!(go(&mut browser, &[Up, Up, Left, Left, Left]), Stop::Chip(DEVICES));
         assert_eq!((go(&mut browser, &[Left, Left, Left]), go(&mut browser, &[Up]), go(&mut browser, &[Right, Right, Right])), (Stop::Chip(0), Stop::Chip(0), Stop::Tab(HOME)));
         assert_eq!((go(&mut browser, &[Left, Down]), go(&mut browser, &[Up])), (Stop::Now, Stop::Chip(0)));
         // Coming down from the kinds lands on the first row in view, under where the listener was.
@@ -671,28 +622,25 @@ mod tests {
         assert_eq!((go(&mut browser, &[Down, Down, Down, Down, Down, Down, Down]), go(&mut browser, &[Left]), go(&mut browser, &[Right])), (Stop::Setting(7), Stop::Now, Stop::Setting(7)));
         to_tabs(&mut browser);
         assert_eq!((go(&mut browser, &[Down]), go(&mut browser, &[Up])), (Stop::Setting(0), Stop::Tab(SETTINGS)));
-        // The search: along the strip, down into what was found under the cell, back up to the strip.
-        assert_eq!(go(&mut browser, &[Right, Down]), Stop::Cell(0));
-        assert_eq!((go(&mut browser, &[Right, Right]), go(&mut browser, &[Left, Left, Left])), (Stop::Cell(2), Stop::Now));
-        assert_eq!(go(&mut browser, &[Right, Down]), Stop::Found(0, 0));
+        // The search: over the letters as over a keyboard, down into what was found, back up to the letter.
+        to_tabs(&mut browser);
+        browser.tab = SEARCH;
+        assert_eq!(go(&mut browser, &[Down]), Stop::Cell(0));
+        assert_eq!((go(&mut browser, &[Right, Right]), go(&mut browser, &[Down]), go(&mut browser, &[Left])), (Stop::Cell(2), Stop::Cell(11), Stop::Cell(10)));
+        assert_eq!((go(&mut browser, &[Left]), go(&mut browser, &[Right]), go(&mut browser, &[Up, Up, Up])), (Stop::Now, Stop::Cell(10), Stop::Tab(SEARCH)));
+        assert_eq!(go(&mut browser, &[Down, Down, Down, Down, Down]), Stop::Cell(36));
+        assert_eq!(go(&mut browser, &[Down]), Stop::Found(0, 0));
         assert_eq!((go(&mut browser, &[Down, Down, Down]), go(&mut browser, &[Right]), go(&mut browser, &[Right]), go(&mut browser, &[Right])), (Stop::Found(0, 2), Stop::Found(1, 0), Stop::Found(3, 0), Stop::Found(3, 0)));
-        assert_eq!((go(&mut browser, &[Down]), go(&mut browser, &[Up, Up]), browser.search.cell), (Stop::Found(3, 1), Stop::Cell(0), 0));
-        // The strip does not go round under the D-pad: its ends are ends.
-        for _ in 0..60 {
-            step(&mut browser, Right, &library);
-        }
-        assert_eq!((stop(&browser, &library), go(&mut browser, &[Down])), (Stop::Cell(CELLS - 1), Stop::Found(3, 0)));
+        assert_eq!((go(&mut browser, &[Down]), go(&mut browser, &[Up, Up])), (Stop::Found(3, 1), Stop::Cell(36)));
+        // The delete ends the last row of letters; from there the space bar is on the way down.
+        assert_eq!((go(&mut browser, &[Up, Right, Right, Right, Right, Right]), go(&mut browser, &[Down, Down]), go(&mut browser, &[Right, Right])), (Stop::Cell(CELLS - 1), Stop::Found(0, 0), Stop::Found(3, 0)));
         assert_eq!((go(&mut browser, &[Left, Left]), go(&mut browser, &[Left])), (Stop::Found(0, 0), Stop::Now));
         browser.on_now = false;
-        assert!(!at_the_top(&browser));
-        // With nothing found the arrows down are passed over and the strip ends on the cell before.
-        browser.search.in_results = false;
+        assert!(!back(&mut browser) && stop(&browser, &library) == Stop::Cell(36));
+        assert!(!back(&mut browser) && stop(&browser, &library) == Stop::Tab(SEARCH) && back(&mut browser));
+        // With nothing found there is nothing under the letters.
         browser.search.answer("the", Ok(Found::default()));
-        browser.search.cell = 0;
-        for _ in 0..60 {
-            step(&mut browser, Right, &library);
-        }
-        assert_eq!((stop(&browser, &library), go(&mut browser, &[Down]), go(&mut browser, &[Up])), (Stop::Cell(CELLS - 2), Stop::Cell(CELLS - 2), Stop::Tab(SEARCH)));
+        assert_eq!(go(&mut browser, &[Down, Down]), Stop::Cell(36));
 
         // A playlist opened: its buttons at the top right, its songs under them, what is playing at the left.
         let mut browser = Browser::on(PLAYLISTS, 8);
@@ -713,8 +661,15 @@ mod tests {
         // From the chips, right of the last one is what was opened: there is no row of kinds over it.
         assert_eq!(go(&mut browser, &[Up, Right, Right, Right]), Stop::Button(0));
         // The button that goes back leaves it; then, at the top, it would close the panel.
-        press(&mut browser, Key::Back, &library);
-        assert!(at_the_top(&browser) && stop(&browser, &library) == Stop::Card(3));
+        assert!(!back(&mut browser) && stop(&browser, &library) == Stop::Card(3));
+        assert!(!back(&mut browser) && stop(&browser, &library) == Stop::Tab(PLAYLISTS) && back_word(&browser) == "Close" && back(&mut browser));
+        // From what is playing and from the chips it leads to the row of kinds too; from the devices to their chip.
+        browser.rest(&library);
+        assert!(!back(&mut browser) && stop(&browser, &library) == Stop::Tab(PLAYLISTS));
+        to_chip(&mut browser, DEVICES);
+        (browser.device, browser.devices) = (Some(1), 3);
+        assert!(!back(&mut browser) && stop(&browser, &library) == Stop::Chip(DEVICES));
+        assert!(!back(&mut browser) && stop(&browser, &library) == Stop::Tab(PLAYLISTS));
     }
 
     #[test]
@@ -738,43 +693,5 @@ mod tests {
         to_tabs(&mut browser);
         browser.rest(&library);
         assert_eq!(stop(&browser, &library), Stop::Now);
-    }
-
-    #[test]
-    fn y_kept_down_leaps_to_the_next_row_or_shelf_and_round_again() {
-        let library = library();
-        let mut browser = Browser::on(HOME, 8);
-        let leaps = |browser: &mut Browser, times: usize| {
-            for _ in 0..times {
-                leap(browser, &library);
-            }
-            stop(browser, &library)
-        };
-        // Home: the tiles' two rows, then shelf by shelf, then the first tile again.
-        assert_eq!([1, 1, 1, 1, 1, 1, 1].map(|times| leaps(&mut browser, times)), [0, 4, 8, 11, 17, 19, 0].map(Stop::Card));
-        browser.tab = PLAYLISTS;
-        browser.rest(&library);
-        assert_eq!([1, 1, 1].map(|times| leaps(&mut browser, times)), [0, 5, 0].map(Stop::Card));
-        // In a playlist: from its buttons to its songs, then a page of them at a time.
-        press(&mut browser, Key::Next, &library);
-        press(&mut browser, Key::Next, &library);
-        press(&mut browser, Key::Next, &library);
-        press(&mut browser, Key::Take, &library);
-        assert_eq!([1, 1, 4, 1].map(|times| leaps(&mut browser, times)), [Stop::Row(0), Stop::Row(7), Stop::Row(29), Stop::Row(0)]);
-        // The search: into what was found, down its rows, and back to the strip.
-        let mut browser = self::browser(8);
-        (browser.tab, browser.on_now) = (SEARCH, false);
-        assert_eq!([1, 1, 1, 1].map(|times| leaps(&mut browser, times)), [Stop::Found(0, 0), Stop::Found(0, 1), Stop::Found(0, 2), Stop::Cell(0)]);
-        browser.search.answer("the", Ok(Found::default()));
-        assert_eq!([1, 1, 1].map(|times| leaps(&mut browser, times)), [Stop::Cell(27), Stop::Cell(37), Stop::Cell(0)]);
-        // Nothing to leap to: nothing changes.
-        let mut browser = Browser::on(PLAYLISTS, 8);
-        assert!(!leap(&mut browser, &Library::with(&[])) && browser.on_now);
-    }
-
-    #[test]
-    fn a_trigger_kept_down_walks_faster_after_a_second() {
-        assert_eq!((quicker(280, 0), quicker(280, 999), quicker(280, 1000), quicker(280, 2499), quicker(280, 2500), quicker(280, 60_000)), (280, 280, 140, 140, 93, 93));
-        assert_eq!((quicker(130, 3000), quicker(100, 3000), quicker(40, 3000)), (50, 50, 40));
     }
 }

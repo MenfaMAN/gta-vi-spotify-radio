@@ -94,7 +94,7 @@ fn main() {
 
     if lite {
         let pad = Hints::pad();
-        let keyboard = Hints { moves: [",".into(), ".".into()], take: "P".into(), back: "F8".into(), hold: Default::default(), track: ["PgUp".into(), "PgDn".into()], volume: ["[".into(), "]".into()], said: String::new() };
+        let keyboard = Hints::keyboard("P".into(), ["PgUp".into(), "PgDn".into()], ["[".into(), "]".into()]);
         let rows = |open: bool, take: &str| screen::lines(&[setup::app_row(&Player::Missing, open, take), setup::library_row(&Login::NoClient, take)], &prefs);
         let mut playing = Now { album: "Currents".into(), app: App::Open, ..spotify_radio::demo::first() };
         if args.get(5).is_some_and(|word| word == "real") {
@@ -149,14 +149,14 @@ fn main() {
         Now { uri: song.uri, title: song.title, by: song.by, seconds: 72.0, length: song.seconds.max(100.0), cover: song.image, ready: true, ..Now::default() }
     };
     let pad = Hints::pad();
-    let keyboard = Hints { moves: [",".into(), ".".into()], take: "P".into(), back: "F8".into(), hold: Default::default(), track: ["PgUp".into(), "PgDn".into()], volume: ["[".into(), "]".into()], said: String::new() };
+    let keyboard = Hints::keyboard("P".into(), ["PgUp".into(), "PgDn".into()], ["[".into(), "]".into()]);
 
     if args.get(5).is_some_and(|word| word == "nav") {
         // The panel kept open and walked with the D-pad: the offer at the foot, then a walk in four directions.
         use spotify_radio::grid::Way::{Down, Left, Right, Up};
         use spotify_radio::grid::{self, Way};
         use spotify_radio::stay::Foot;
-        let open = |pad: bool| Foot::Open { pad, lasts: Some(20) };
+        let inside = |pad: bool| Foot::Inside { pad, lasts: Some(10) };
         let walk = |browser: &mut Browser, ways: &[Way]| {
             for way in ways {
                 grid::step(browser, *way, &library);
@@ -168,31 +168,41 @@ fn main() {
             let sprites = settle(&mut screen, &|screen| screen.panel(browser, &library, &playing, hints, &connected, Look::of(&prefs)));
             save(name, &screen, &sprites);
         };
+        spotify_radio::search::configure(300, true);
         let mut browser = Browser::on(spotify_radio::browse::HOME, connected.len());
-        browser.rest(&library);
-        shoot("n01-menu-held-the-offer", &browser, &pad, Foot::Offer { pad: true, key: "LT + RT".into() });
-        shoot("n02-menu-held-the-offer-keyboard", &browser, &keyboard, Foot::Offer { pad: false, key: "Insert".into() });
-        shoot("n03-stays-open", &browser, &pad, open(true));
-        walk(&mut browser, &[Right, Down, Down, Right, Right]);
-        shoot("n04-home-on-a-shelf", &browser, &pad, open(true));
-        walk(&mut browser, &[Down, Down]);
-        shoot("n05-home-further-down", &browser, &pad, open(true));
-        walk(&mut browser, &[Up, Up, Up, Up, Up, Up]);
-        shoot("n06-on-the-kinds", &browser, &pad, open(true));
-        walk(&mut browser, &[Right, Down, Right, Right, Down]);
-        shoot("n07-playlists", &browser, &pad, open(true));
+        browser.look();
+        shoot("n01-menu-held", &browser, &pad, Foot::Peek { pad: true });
+        shoot("n02-menu-held-keyboard", &browser, &keyboard, Foot::Peek { pad: false });
+        browser.enter();
+        shoot("n03-gone-in", &browser, &pad, inside(true));
+        walk(&mut browser, &[Down, Down, Down, Right, Right]);
+        shoot("n04-home-on-a-shelf", &browser, &pad, inside(true));
+        grid::back(&mut browser);
+        walk(&mut browser, &[Right, Right]);
+        shoot("n05-on-playlists", &browser, &pad, inside(true));
+        walk(&mut browser, &[Down, Right, Right]);
         grid::press(&mut browser, Key::Take, &library);
         walk(&mut browser, &[Down, Down, Down, Down]);
-        shoot("n08-on-a-song", &browser, &pad, open(true));
-        shoot("n09-on-a-song-keyboard", &browser, &keyboard, open(false));
+        shoot("n06-on-a-song", &browser, &pad, inside(true));
+        shoot("n07-on-a-song-keyboard", &browser, &keyboard, inside(false));
         walk(&mut browser, &[Left, Up, Right]);
-        shoot("n10-on-a-chip-until-closed", &browser, &pad, Foot::Open { pad: true, lasts: None });
+        shoot("n08-on-a-chip-until-closed", &browser, &pad, Foot::Inside { pad: true, lasts: None });
         let mut search = Browser::on(spotify_radio::browse::SEARCH, connected.len());
-        walk(&mut search, &[Right, Right, Right, Right]);
-        shoot("n11-search-strip", &search, &pad, open(true));
+        search.enter();
+        walk(&mut search, &[Down, Down, Right, Right, Right]);
+        shoot("n09-search-letters", &search, &pad, inside(true));
+        search.search.text = "the".into();
+        for _ in 0..40 {
+            search.search.found(&library);
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        shoot("n10-search-found", &search, &pad, inside(true));
+        walk(&mut search, &[Down, Down, Down, Down]);
+        shoot("n11-search-on-a-song", &search, &pad, inside(true));
         let mut settings = Browser::on(spotify_radio::browse::SETTINGS, connected.len());
-        walk(&mut settings, &[Right, Down, Down, Down, Down, Down, Down, Down]);
-        shoot("n12-settings-stay-open-row", &settings, &pad, open(true));
+        settings.enter();
+        walk(&mut settings, &[Down, Down, Down, Down, Down, Down, Down, Down]);
+        shoot("n12-settings", &settings, &pad, inside(true));
         STOP.store(true, Ordering::SeqCst);
         return;
     }
@@ -233,12 +243,8 @@ fn main() {
         shoot("s4-found", &mut screen, &browser, &pad, true);
         let (found, state) = browser.search.found(&library);
         println!("search for {words:?}: {state:?}, {:?} of songs, albums, playlists, podcasts", found.kinds.each_ref().map(Vec::len));
-        // Down the nearest arrow into what was found, along it, and one of it opened.
-        while search::cell(browser.search.cell) != Cell::Down {
-            browser.press(Key::Next, &library);
-        }
-        shoot("s5-on-the-arrow", &mut screen, &browser, &pad, true);
-        browser.press(Key::Take, &library);
+        // Down into what was found, along it, and one of it opened.
+        browser.search.key(search::Typed::Enter, &library);
         shoot("s6-in-what-was-found", &mut screen, &browser, &pad, true);
         for _ in 0..5 {
             browser.press(Key::Next, &library);

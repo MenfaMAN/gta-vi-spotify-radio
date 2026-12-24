@@ -1,6 +1,6 @@
 # The set-up program
 
-`Spotify-for-GTA-VI-Setup.exe` is one small program with one window. It finds your game folder,
+`AuxVI-Setup.exe` is one small program with one window. It finds your game folder,
 shows what is there, and installs, updates or removes the mod. The zip stays the other way to
 install: unpack it beside `vodka.exe`, as the main README says.
 
@@ -83,9 +83,9 @@ You need Rust (https://rustup.rs) on Windows, and the mod's download zip (or a b
 own, laid out the same way: `plugins/spotify_radio.asi` and the three text files in
 `plugins/spotify_radio/`).
 
-    python installer/make.py --payload gta-vi-spotify-radio-0.1.4.zip
+    python installer/make.py --payload auxvi-0.1.4.zip
 
-That builds `target/release/Spotify-for-GTA-VI-Setup.exe`, looks through it for this PC's user
+That builds `target/release/AuxVI-Setup.exe`, looks through it for this PC's user
 name and home folder, and prints its size and SHA-256. Pass `--wait` to start once the game is
 closed, `--jobs N` to build fewer parts at once.
 
@@ -106,14 +106,14 @@ to let it scale itself on each monitor.
 
 For scripts, and for checking the program itself:
 
-    Spotify-for-GTA-VI-Setup.exe --check <game folder>
-    Spotify-for-GTA-VI-Setup.exe --install <game folder> --accept-disclaimer
-    Spotify-for-GTA-VI-Setup.exe --remove <game folder> [--settings-too]
-    Spotify-for-GTA-VI-Setup.exe --get-loader <game folder> [--from <the bundle's zip>]
-    Spotify-for-GTA-VI-Setup.exe --find
-    Spotify-for-GTA-VI-Setup.exe --version
-    Spotify-for-GTA-VI-Setup.exe --folder <game folder>          (the window, on that folder)
-    Spotify-for-GTA-VI-Setup.exe --picture <out.png> [--state <name>] [--scale 1.5]
+    AuxVI-Setup.exe --check <game folder>
+    AuxVI-Setup.exe --install <game folder> --accept-disclaimer
+    AuxVI-Setup.exe --remove <game folder> [--settings-too]
+    AuxVI-Setup.exe --get-loader <game folder> [--from <the bundle's zip>]
+    AuxVI-Setup.exe --find
+    AuxVI-Setup.exe --version
+    AuxVI-Setup.exe --folder <game folder>          (the window, on that folder)
+    AuxVI-Setup.exe --picture <out.png> [--state <name>] [--scale 1.5]
 
 Lines start with `OK`, `MISSING`, `NOTE` or `DO`, as those of `tools/setup.py` do. From `cmd`,
 start it with `start /wait` to wait for it and see its lines. The program ends with:

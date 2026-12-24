@@ -7,7 +7,6 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use crate::browse::{Asked, Browser, Key, SETTINGS};
-use crate::chord::{Asked as Pressed, Chord};
 use crate::config::Config;
 use crate::connect::Connect;
 use crate::cues::{self, Cue};
@@ -27,7 +26,7 @@ use crate::screen::{self, HEIGHT, Hints, Look, Screen, WIDTH};
 use crate::soloist::{App, Link, Now};
 use crate::{folder, larp, subtitles, vicehook};
 use crate::grid;
-use crate::stay::{self, Stay};
+use crate::stay::{self, Act, Stay};
 
 const UPDATE_EVERY: Duration = Duration::from_millis(100);
 const SAID_FOR: Duration = Duration::from_millis(2200);
@@ -39,10 +38,16 @@ const TUNE_FILE: &str = "tune.txt";
 const TITLE_LETTERS: usize = 40;
 /// The rows of the settings that are the account's: the player's and the library's.
 const ACCOUNT_ROWS: usize = 2;
-/// X kept down this long on a song adds it to the queue.
-const QUEUE_HOLD: Duration = Duration::from_millis(600);
 /// The demo's name for the car's own player among its made-up devices.
 const DEMO_DEVICE: &str = "GTA VI car radio";
+
+/// Said to a listener who presses play with nothing to hear it on; while the headphones they own are put on
+/// for them; and when that, or tuning them, did not work.
+pub const NO_HEADPHONES: &str = "Buy headphones first";
+pub const NO_RADIO: &str = "This vehicle has no radio";
+pub const PUTTING_ON: &str = "Putting your headphones on";
+pub const PUT_THEM_ON: &str = "Put your headphones on first";
+pub const NOT_TUNED: &str = "Your headphones could not be tuned";
 
 pub struct Car {
     hash: u32,
@@ -58,15 +63,12 @@ pub struct Car {
     pictures: [Option<(Picture, u32)>; 2],
     /// The radio menu was open on this station at the last frame.
     shown: bool,
-    /// A trigger held down, and when it next counts again.
-    repeat: Option<(bool, Instant)>,
     subtitles: bool,
     can_say: bool,
     tuned: bool,
     updated_at: Option<Instant>,
     /// What the radio menu's lines were last written for.
     named: Option<(String, bool, bool, Link, App)>,
-    chord: Chord,
     /// What was last seen playing, to say what comes next.
     seen: Option<(String, bool)>,
     said_until: Option<Instant>,
@@ -93,8 +95,14 @@ pub struct Car {
     phone: Option<Phone>,
     /// The player's side of Spotify: shuffle and repeat, the queue, the devices. Asked on its own thread.
     remote: Arc<Remote>,
-    /// The panel kept open after the menu's button was let go, walked with the D-pad.
+    /// When the panel is on screen, and what the D-pad, A and B do in it.
     stay: Stay,
+    /// The runner's ways of reading the buttons that are answered by `hold`, once that was tried; and
+    /// whether something is asked of it.
+    ways: Option<crate::hold::Ways>,
+    telling: bool,
+    /// The headphones on their way to the player's ears, and what plays once they are on.
+    putting_on: Option<(larp::ears::PuttingOn, Asked)>,
 }
 
 impl Car {
@@ -122,10 +130,7 @@ impl Car {
             let remote = remote.clone();
             crate::plugin::work(move || remote.run(&crate::plugin::SHUTDOWN));
         }
-        let mut chord = Chord::default();
-        chord.long = Some(QUEUE_HOLD);
-        chord.both = true;
-        Car { hash, sound, library, covers, browser, screen, pictures: [None; 2], shown: false, repeat: None, subtitles: prefs.episodes() || prefs.songs(), can_say, tuned: false, updated_at: None, named: None, chord, seen: None, said_until: None, cues: Default::default(), lyrics: crate::lyrics::Lyrics::new(folder::data().join("lyrics"), vicehook::log), awaited: false, line: None, handle: 0, demo: demo.then(|| (crate::demo::first(), Instant::now())), connect, landed: false, stood_in: false, toast: None, prefs, prefs_file, phone: None, remote, stay: Stay::default() }
+        Car { hash, sound, library, covers, browser, screen, pictures: [None; 2], shown: false, subtitles: prefs.episodes() || prefs.songs(), can_say, tuned: false, updated_at: None, named: None, seen: None, said_until: None, cues: Default::default(), lyrics: crate::lyrics::Lyrics::new(folder::data().join("lyrics"), vicehook::log), awaited: false, line: None, handle: 0, demo: demo.then(|| (crate::demo::first(), Instant::now())), connect, landed: false, stood_in: false, toast: None, prefs, prefs_file, phone: None, remote, stay: Stay::default(), ways: None, telling: false, putting_on: None }
     }
 
     /// What plays right now: what Spotify says, or in the demo what is made out to play.
@@ -139,21 +144,14 @@ impl Car {
 
     /// One frame of the game.
     pub fn frame(&mut self, keyboard: &Keyboard, config: &Config) {
+        self.headphones(config);
         let now = self.now();
         // With the app on the phone open the d-pad is the app's: the radio menu is not open then.
         let on_phone = self.on_phone(keyboard, config, &now);
-        // The panel kept open after the menu's button was let go: whether it still is.
-        let facts = stay::Facts { tuned: self.tuned, in_car: !self.stay.is_open() || larp::phone::in_vehicle(), on_phone, lasts: self.prefs.stay() };
-        if let Some(why) = self.stay.frame(Instant::now(), facts) {
-            vicehook::log(&format!("Spotify: stay: the panel no longer stays open: {why:?}"));
-        }
-        let staying = self.stay.is_open();
-        if staying {
-            // The D-pad, A and B (the arrows, Enter and Backspace) are the panel's now and not the game's.
-            vicehook::keep_keys_from_game(&stay::KEYS);
-            crate::guard::ask(&stay::KEYS, false);
-        }
-        let wheel_held = keyboard.menu() && !on_phone && !staying;
+        // The presses first: whether the panel is on screen, and where in it the listener is.
+        let acts = self.drive(keyboard, config, on_phone);
+        self.tell_the_game(keyboard);
+        let wheel_held = keyboard.menu() && !on_phone && !self.stay.is_inside();
         if self.updated_at.is_none_or(|at| at.elapsed() >= UPDATE_EVERY) {
             self.updated_at = Some(Instant::now());
             self.update(config, &now, wheel_held);
@@ -161,18 +159,18 @@ impl Car {
         for uri in self.library.take_not_started() {
             self.sound.play(&uri);
         }
-        let shown = (wheel_held || staying) && self.tuned;
+        let shown = self.stay.is_shown();
         if shown != self.shown {
             self.shown = shown;
-            vicehook::log(if shown { "Spotify: the radio menu is open on the station: the library is shown" } else { "Spotify: the library is put away" });
+            vicehook::log(if shown { "Spotify: the library is shown" } else { "Spotify: the library is put away" });
             if shown {
                 // The first time, with something missing only the listener can bring: the settings, where
                 // the account is connected. Later they are where they were.
                 if !std::mem::replace(&mut self.landed, true) && self.connect.wants_the_listener() {
                     self.browser = Browser::on(SETTINGS, ACCOUNT_ROWS + prefs::ROWS);
+                    self.browser.look();
                     vicehook::log("Spotify: settings: something is not connected yet: the menu opens on the settings");
                 }
-                self.browser.rest(&self.library);
             }
         }
         // What the player's side is asked while the panel is up; nothing is asked of Spotify on this thread.
@@ -180,7 +178,7 @@ impl Car {
         // With the app on the phone open its page of what plays shows the same things.
         self.remote.frame(self.way(), shown || on_phone, self.browser.device.is_some() || self.phone.as_ref().is_some_and(Phone::on_devices), &now.uri, if self.demo.is_some() { DEMO_DEVICE } else { &config.spotify_device }, own);
         self.browser.devices = self.remote.view().devices.len();
-        let said = self.act(keyboard, config, wheel_held);
+        let said = self.act(acts, keyboard, config);
         let news = self.connect.frame().or_else(|| self.remote.take_news()).or_else(|| self.take_news(&now, config));
         if let Some(text) = said.or(news) {
             // With the panel up it is said at the panel's foot: the game's subtitle line lies across it.
@@ -282,16 +280,17 @@ impl Car {
         let Some(screen) = &mut self.screen else {
             return;
         };
-        let mut hints = if keyboard.pad() || self.stood_in {
+        let pad = keyboard.pad() || self.stood_in;
+        let mut hints = if pad {
             Hints::pad()
         } else {
             let pair = |first: u32, second: u32| [keys::label(first), keys::label(second)];
-            Hints { moves: pair(config.back, config.forward), take: keys::label(config.play_pause), back: keys::label(config.panel), hold: Default::default(), track: pair(config.previous, config.next), volume: pair(config.volume_down, config.volume_up), said: String::new() }
+            Hints::keyboard(keys::label(config.play_pause), pair(config.previous, config.next), pair(config.volume_down, config.volume_up))
         };
         hints.said = self.toast.as_ref().filter(|(_, until)| Instant::now() < *until).map(|(text, _)| text.clone()).unwrap_or_default();
         // Shuffle shows as Spotify says it stands, wherever it shows.
         screen.player = self.remote.view();
-        screen.stay = self.stay.foot(keyboard.pad() || self.stood_in, &keys::label(config.keep), self.prefs.stay());
+        screen.stay = self.stay.foot(pad, self.prefs.stay());
         let now = &Now { shuffle: screen.player.modes.map_or(now.shuffle, |modes| modes.shuffle), ..now.clone() };
         // The settings' rows are put together only while they are in view.
         let lines = if self.browser.tab == SETTINGS { screen::lines(&self.connect.rows(&hints.take), &self.prefs) } else { Vec::new() };
@@ -313,23 +312,19 @@ impl Car {
         // The panel is laid out for 16 to 9: on a wider game it keeps its shape in the middle.
         let shape = keys::game_shape() / (WIDTH / HEIGHT);
         let (across, down) = if shape >= 1.0 { (1.0 / shape, 1.0) } else { (1.0, shape) };
+        let strength = self.stay.strength(Instant::now());
         for sprite in sprites {
             let Some((picture, _)) = self.pictures[sprite.layer] else {
                 continue;
             };
-            let [x, y, w, h] = sprite.area;
-            larp::sprite::draw(picture, [0.5 + (x / WIDTH - 0.5) * across, 0.5 + (y / HEIGHT - 0.5) * down, w / WIDTH * across, h / HEIGHT * down], sprite.color, sprite.part);
+            let ([x, y, w, h], [r, g, b, a]) = (sprite.area, sprite.color);
+            larp::sprite::draw(picture, [0.5 + (x / WIDTH - 0.5) * across, 0.5 + (y / HEIGHT - 0.5) * down, w / WIDTH * across, h / HEIGHT * down], [r, g, b, (f32::from(a) * strength) as u8], sprite.part);
         }
     }
 
-    /// The panel can be kept open: there is one, and the listener has not switched that off.
-    fn can_stay(&self) -> bool {
-        self.screen.is_some() && self.prefs.stay().is_some()
-    }
-
-    /// The panel stays open by itself: the menu's button is the panel's.
+    /// The listener is in the panel and the menu's button is the panel's.
     pub fn staying(&self) -> bool {
-        self.stay.is_open()
+        self.stay.takes_the_menus_button()
     }
 
     /// The plugin is going: the phone's home screen gets back what the app took of it.
@@ -386,6 +381,42 @@ impl Car {
         self.ask(asked, config)
     }
 
+    /// Before something plays: what the player listens with is on the station. In a car that is its radio, on
+    /// foot (or in one without) their headphones, which are put on when they own a pair. Ok(None): it can
+    /// play. Ok(Some): once those are on. Err: what to tell a listener who has neither.
+    fn listen(&self) -> Result<Option<larp::ears::PuttingOn>, &'static str> {
+        use larp::ears::{self, Ears};
+        let (vehicle, carried) = (larp::phone::in_vehicle(), larp::carried_on());
+        if (self.tuned && (vehicle || carried) && self.sound.now().heard) || (vehicle && (larp::tune_vehicle(self.hash) || self.tuned)) {
+            return Ok(None);
+        }
+        match if carried { Ears::On } else { ears::look() } {
+            Ears::On => larp::tune_headphones(self.hash).then_some(None).ok_or(NOT_TUNED),
+            Ears::Off => ears::put_on().map(Some).ok_or(PUT_THEM_ON),
+            Ears::Without => Err(if vehicle { NO_RADIO } else { NO_HEADPHONES }),
+        }
+    }
+
+    /// The headphones being put on: once they are, what was asked for plays.
+    fn headphones(&mut self, config: &Config) {
+        let Some(on) = self.putting_on.as_mut().and_then(|(putting, _)| putting.done()) else {
+            return;
+        };
+        let asked = self.putting_on.take().map(|(_, asked)| asked);
+        let said = if on { asked.and_then(|asked| self.ask(asked, config)) } else { Some(PUT_THEM_ON.to_string()) };
+        let Some(said) = said else {
+            return;
+        };
+        vicehook::log(&format!("Spotify: headphones: {said}"));
+        if self.on_the_phone()
+            && let Some(phone) = &mut self.phone
+        {
+            phone.say(said);
+        } else {
+            self.say(&said);
+        }
+    }
+
     /// Does what was asked of the station, in the panel or on the phone: gives what to tell the listener.
     fn ask(&mut self, asked: Asked, config: &Config) -> Option<String> {
         if let Asked::Chip(_) | Asked::Device(_) = asked {
@@ -404,6 +435,17 @@ impl Car {
         if self.demo.is_some() {
             // Nothing is asked of Spotify: what is made out to play follows the press.
             let now = self.now();
+            let filmed = self.sound.app_itself().is_some();
+            if filmed && matches!(asked, Asked::Play { .. } | Asked::Pause) && !(self.tuned && (larp::phone::in_vehicle() || larp::carried_on())) {
+                match self.listen() {
+                    Ok(None) => {}
+                    Ok(Some(putting)) => {
+                        self.putting_on = Some((putting, asked));
+                        return Some(PUTTING_ON.to_string());
+                    }
+                    Err(why) => return Some(why.to_string()),
+                }
+            }
             let (playing, since) = self.demo.as_mut()?;
             let (next, said) = match asked {
                 Asked::Play { uri, title, .. } => (Now { shuffle: now.shuffle, ..crate::demo::playing(&uri)? }, format!("Playing {title}")),
@@ -418,8 +460,35 @@ impl Car {
                 }
                 Asked::Nothing | Asked::Setting(_) | Asked::Chip(_) | Asked::Device(_) => return None,
             };
+            if filmed {
+                // tools/film_follow.py starts this in the Spotify app, which is what is heard.
+                vicehook::log(&format!("Spotify: demo: {}\t{}\t{}", if next.paused { "pause" } else { "play" }, next.title, next.by));
+            }
             (*playing, *since) = (next, Instant::now());
             return Some(said);
+        }
+        let now = self.sound.now();
+        // It plays and they can hear it: on foot only with the carried radio on.
+        let hears = self.tuned && (larp::phone::in_vehicle() || larp::carried_on());
+        // Carrying on is a play like any other; on another device of the account it is that one's.
+        let plays = match asked {
+            Asked::Play { .. } => self.sound.from() == App::NotUsed,
+            Asked::Pause => (now.paused || !hears) && self.remote.view().elsewhere.is_none(),
+            _ => false,
+        };
+        if plays {
+            if let Some((_, waiting)) = &mut self.putting_on {
+                *waiting = asked;
+                return Some(PUTTING_ON.to_string());
+            }
+            match self.listen() {
+                Ok(None) => {}
+                Ok(Some(putting)) => {
+                    self.putting_on = Some((putting, asked));
+                    return Some(PUTTING_ON.to_string());
+                }
+                Err(why) => return Some(why.to_string()),
+            }
         }
         match asked {
             // The Spotify app plays what is picked in it: Windows' media controls start nothing by name.
@@ -431,6 +500,7 @@ impl Car {
                 } else {
                     self.sound.play(&uri);
                 }
+                self.stay.picked(Instant::now());
                 Some(format!("Playing {title}"))
             }
             Asked::Shuffle => Some(match self.sound.toggle_shuffle() {
@@ -438,7 +508,12 @@ impl Car {
                 None => "No shuffle for what is playing".to_string(),
             }),
             Asked::Pause => {
-                let paused = self.sound.toggle_pause();
+                if plays && !now.paused {
+                    // It was playing to nobody: it is heard now.
+                    return Some(format!("Playing  -  {}", place(&now)));
+                }
+                // A press that was to be heard plays, also when the app is only taken a moment later.
+                let paused = self.sound.toggle_pause() && !plays;
                 Some(format!("{}  -  {}", if paused { "Paused" } else { "Playing" }, place(&self.sound.now())))
             }
             Asked::Nothing | Asked::Setting(_) | Asked::Chip(_) | Asked::Device(_) => None,
@@ -466,170 +541,108 @@ impl Car {
         Some(said)
     }
 
-    /// The pad in the radio menu held open on the station, and the keys: gives what to tell the listener.
-    fn act(&mut self, keyboard: &Keyboard, config: &Config, wheel_held: bool) -> Option<String> {
+    /// The game's radio menu stays open while the listener is in the panel, and the panel's buttons are not
+    /// the game's: what the runner reads of them is answered by `hold`.
+    fn tell_the_game(&mut self, keyboard: &Keyboard) {
+        let (told, pad) = (self.stay.told(), keyboard.pad());
+        if told == Default::default() {
+            if std::mem::take(&mut self.telling) {
+                crate::hold::ask(told, pad);
+            }
+            return;
+        }
+        if self.ways.is_none() {
+            let ways = crate::hold::install();
+            vicehook::log(&format!("Spotify: panel: the runner's reading of the buttons is answered here: {ways:?}"));
+            self.ways = Some(ways);
+        }
+        self.telling = true;
+        // A pad only the loader sees would be read back here with the Left that is made up.
+        if self.ways.is_some_and(|ways| ways.serve(pad)) && (!pad || keyboard.pad_from_windows()) {
+            crate::hold::ask(told, pad);
+        } else if told.menu || told.hidden & crate::hold::LEFT != 0 {
+            // No way to tell the game that much: its menu closes, and the panel's buttons are kept from it.
+            crate::hold::ask(Default::default(), pad);
+            vicehook::keep_keys_from_game(&stay::KEYS);
+            crate::guard::ask(&stay::KEYS, false);
+        }
+    }
+
+    /// This frame's presses, given to the panel: what is to be done for them.
+    fn drive(&mut self, keyboard: &Keyboard, config: &Config, on_phone: bool) -> Vec<Act> {
+        let now = Instant::now();
+        let mut fresh: Vec<u32> = keyboard.fresh().to_vec();
+        if self.stay.is_inside() && !keyboard.pad() {
+            // Someone at a keyboard, on the letters of the search, types.
+            let before = fresh.len();
+            fresh.retain(|key| !self.types(*key, config));
+            if fresh.len() != before {
+                self.stay.typed(now);
+            }
+        }
+        // Debug: Space and F stand in for the pad's X and Y while the menu is held open.
+        let stands_in = |key: u32| config.debug && fresh.contains(&key);
+        if config.debug && !fresh.is_empty() {
+            self.stood_in = fresh.iter().all(|key| [keys::SPACE, 0x46].contains(key));
+        }
+        let toggle = self.screen.is_some() && self.tuned && fresh.contains(&config.panel);
+        let input = stay::Input {
+            held: keyboard.menu(),
+            fresh: &fresh,
+            pad: keyboard.pad(),
+            down: &|key| keyboard.is_down(key),
+            x: fresh.contains(&keys::PAD_X) || stands_in(keys::SPACE),
+            y: fresh.contains(&keys::PAD_Y) || stands_in(0x46),
+            toggle,
+        };
+        let facts = stay::Facts { tuned: self.tuned && self.screen.is_some(), in_car: !self.stay.asks_for_the_car(toggle) || larp::phone::in_vehicle() || larp::carried_on(), on_phone, lasts: self.prefs.stay() };
+        self.stay.frame(&mut self.browser, &self.library, &input, facts, now)
+    }
+
+    /// What the panel's presses and the keys come to: gives what to tell the listener.
+    fn act(&mut self, acts: Vec<Act>, keyboard: &Keyboard, config: &Config) -> Option<String> {
         if !self.tuned {
-            self.chord.clear();
-            self.repeat = None;
             // The key that tunes the car in, when this is the station it goes to.
             let asked = keyboard.fresh().contains(&config.tune_in) && FIRST.load(Ordering::SeqCst) == self.hash;
-            return (asked && !larp::tune_in(self.hash)).then(|| format!("{}: get in a vehicle with a radio first", config.spotify_name));
+            return (asked && !larp::tune_in(self.hash)).then(|| format!("{}: get in a vehicle with a radio, or put headphones on, first", config.spotify_name));
         }
         let sound = self.sound.clone();
-        let seek = |forward: bool| {
-            if !sound.seek_by(if forward { config.seek_seconds } else { -config.seek_seconds }) {
-                return "The Spotify app does not let this be moved in".to_string();
-            }
-            format!("{}{} s  -  {}", if forward { '+' } else { '-' }, config.seek_seconds, time(&sound.now()))
-        };
         let skip = |forward: bool| {
             sound.skip(forward);
             (if forward { "Next" } else { "Previous" }).to_string()
         };
         let volume = |up: bool| format!("Volume {}", sound.step_volume(up));
         let mut said = None;
-        let staying = self.stay.is_open();
-        // The panel is up, held open or staying: the keys that move through a song move through it.
-        let panel_up = wheel_held || staying;
+        for act in acts {
+            let told = match act {
+                Act::Take => self.press(Key::Take, config),
+                Act::Queue => self.queue_it(),
+                Act::Pause => self.ask(Asked::Pause, config),
+                Act::Track(next) => Some(skip(next)),
+                Act::Volume(up) => Some(volume(up)),
+                Act::Shown | Act::Entered | Act::Moved | Act::HandedBack | Act::Gone(_) => None,
+            };
+            vicehook::log(&format!("Spotify: panel: {act:?}: on {:?}", grid::stop(&self.browser, &self.library)));
+            said = told.or(said);
+        }
+        // The keyboard's own keys, whatever is on screen; but not a letter being typed.
+        let typing = self.stay.is_inside() && self.browser.typing();
         for key in keyboard.fresh() {
             let key = *key;
-            // The key that keeps the panel, with the menu held open: the arrows are the panel's from here on.
-            // (A pad keeps it with both triggers, further down. Not with A: the game's radio menu takes A
-            // for switching the radio off.)
-            if wheel_held && key == config.keep && self.can_stay() {
-                self.stay.open(Instant::now());
-                vicehook::log("Spotify: stay: the panel stays open (its key): the D-pad moves, A takes, B goes back and closes");
-                continue;
-            }
-            // The panel's own buttons while it stays are read further down.
-            if staying && stay::button(key, keyboard.pad()).is_some() {
-                continue;
-            }
-            if panel_up && self.types(key, config) {
-                continue;
-            }
             if key == config.previous || key == config.next {
                 said = Some(skip(key == config.next));
             } else if key == config.volume_down || key == config.volume_up {
                 said = Some(volume(key == config.volume_up));
-            } else if panel_up && (key == config.back || key == config.forward) {
-                // With the menu open the keys that move through a song move through the library.
-                said = self.press(if key == config.forward { Key::Next } else { Key::Previous }, config);
-            } else if panel_up && (key == config.play_pause || key == config.panel) {
-                said = self.press(if key == config.panel { Key::Back } else { Key::Take }, config);
-            } else if key == config.play_pause {
-                let paused = sound.toggle_pause();
-                said = Some(format!("{}  -  {}", if paused { "Paused" } else { "Playing" }, place(&sound.now())));
+            } else if key == config.play_pause && !typing {
+                said = self.ask(Asked::Pause, config);
             } else if key == config.back || key == config.forward {
-                said = Some(seek(key == config.forward));
+                let forward = key == config.forward;
+                said = Some(if sound.seek_by(if forward { config.seek_seconds } else { -config.seek_seconds }) {
+                    format!("{}{} s  -  {}", if forward { '+' } else { '-' }, config.seek_seconds, time(&sound.now()))
+                } else {
+                    "The Spotify app does not let this be moved in".to_string()
+                });
             }
-        }
-        if staying {
-            // The triggers and X and Y are the game's while the panel stays: the car is driven on.
-            self.chord.clear();
-            self.repeat = None;
-            let at = Instant::now();
-            let fresh: Vec<stay::Button> = keyboard.fresh().iter().filter_map(|key| stay::button(*key, keyboard.pad())).collect();
-            if !fresh.is_empty() {
-                self.stay.pressed(at);
-                self.stood_in = false;
-            }
-            for did in self.stay.pad.update(&fresh, |button| stay::is_down(button, |key| keyboard.is_down(key)), at) {
-                let told = match did {
-                    stay::Did::Move(way) => {
-                        self.stay.before = Some(self.browser.place());
-                        grid::step(&mut self.browser, way, &self.library);
-                        None
-                    }
-                    stay::Did::Unmove => {
-                        if let Some(place) = self.stay.before.take() {
-                            self.browser.return_to(&place);
-                        }
-                        None
-                    }
-                    stay::Did::Take => self.press(Key::Take, config),
-                    stay::Did::Back if grid::at_the_top(&self.browser) => {
-                        self.stay.close();
-                        vicehook::log("Spotify: stay: the panel no longer stays open: closed with B");
-                        None
-                    }
-                    stay::Did::Back => self.press(Key::Back, config),
-                    stay::Did::Queue => self.queue_it(),
-                    stay::Did::Track(next) => Some(skip(next)),
-                    stay::Did::Volume(up) => Some(volume(up)),
-                };
-                vicehook::log(&format!("Spotify: stay: {did:?}: on {:?}", grid::stop(&self.browser, &self.library)));
-                said = told.or(said);
-            }
-            return said;
-        }
-        if !wheel_held {
-            self.chord.clear();
-            self.repeat = None;
-            self.stay.let_go();
-            return said;
-        }
-        // Debug: the keys that stand in for the pad's buttons are named as the pad's, as a listener
-        // with a pad sees them.
-        if config.debug && !keyboard.fresh().is_empty() {
-            self.stood_in = keyboard.fresh().iter().all(|key| [keys::SPACE, 0x46, 0x55, 0x4F].contains(key));
-        }
-        let down = |key: u32, stand_in: u32| keyboard.is_down(key) || (config.debug && keyboard.is_down(stand_in));
-        let (lt, rt) = (down(keys::PAD_LT, 0x55), down(keys::PAD_RT, 0x4F));
-        let mut pulled = false;
-        for asked in self.chord.read(keyboard, config.debug) {
-            vicehook::log(&format!("Spotify: pad: {asked:?}"));
-            said = match asked {
-                // Both triggers together keep the panel (the second may come late, with the first still
-                // down). It stays once both are let go: the game then does not get them as brake and throttle.
-                Pressed::Both => {
-                    (pulled, self.repeat) = (self.can_stay(), None);
-                    None
-                }
-                Pressed::Trigger { with: None, .. } if lt && rt => {
-                    (pulled, self.repeat) = (self.can_stay(), None);
-                    None
-                }
-                Pressed::Trigger { with: Some(keys::PAD_X), up } => Some(skip(up)),
-                Pressed::Trigger { with: Some(_), up } => Some(volume(up)),
-                Pressed::Trigger { with: None, up } => {
-                    self.repeat = self.prefs.repeat().map(|(after, _)| (up, Instant::now() + Duration::from_millis(after)));
-                    self.stay.walking = Some(Instant::now());
-                    self.press(if up { Key::Next } else { Key::Previous }, config)
-                }
-                Pressed::Hold(keys::PAD_X) => self.queue_it(),
-                // Y kept down: on to the next row or shelf, and on again while it is kept down.
-                Pressed::Hold(_) => {
-                    self.stay.leaping = Some(Instant::now() + stay::LEAP_EVERY);
-                    grid::leap(&mut self.browser, &self.library);
-                    None
-                }
-                Pressed::Tap(keys::PAD_X) => self.press(Key::Take, config),
-                Pressed::Tap(_) => self.press(Key::Back, config),
-            };
-        }
-        // Both triggers were pulled and are let go again: the panel stays.
-        if self.stay.pull(pulled, lt, rt, Instant::now()) {
-            vicehook::log("Spotify: stay: the panel stays open (LT + RT): the D-pad moves, A takes, B goes back and closes");
-        }
-        // A trigger kept down walks on through the library.
-        let with_button = keyboard.is_down(keys::PAD_X) || keyboard.is_down(keys::PAD_Y);
-        self.repeat = self.repeat.filter(|(up, _)| !with_button && if *up { rt && !lt } else { lt && !rt });
-        if let Some((up, at)) = self.repeat
-            && Instant::now() >= at
-        {
-            // The longer it has walked, the faster it walks.
-            let walked = self.stay.walking.map_or(0, |since| since.elapsed().as_millis() as u64);
-            self.repeat = self.prefs.repeat().map(|(_, every)| (up, Instant::now() + Duration::from_millis(grid::quicker(every, walked))));
-            self.press(if up { Key::Next } else { Key::Previous }, config);
-        }
-        let y_down = keyboard.is_down(keys::PAD_Y) || (config.debug && keyboard.is_down(0x46));
-        self.stay.leaping = self.stay.leaping.filter(|_| y_down);
-        if let Some(at) = self.stay.leaping
-            && Instant::now() >= at
-        {
-            self.stay.leaping = Some(Instant::now() + stay::LEAP_EVERY);
-            grid::leap(&mut self.browser, &self.library);
         }
         said
     }
@@ -681,7 +694,7 @@ impl Car {
             }
             self.cues = (now.uri.clone(), lines);
             // A song's words come from elsewhere and take a moment the first time.
-            self.awaited = self.demo.is_none() && !now.episode && !now.uri.is_empty() && self.prefs.songs();
+            self.awaited = (self.demo.is_none() || self.sound.app_itself().is_some()) && !now.episode && !now.uri.is_empty() && self.prefs.songs();
             self.take_off();
         }
         if self.awaited
@@ -703,9 +716,15 @@ impl Car {
         self.take_off();
         if let Some(cue) = due.and_then(|due| self.cues.1.get(due)) {
             let shown = ((cue.end - at) as f64).clamp(LINE_SHORTEST, LINE_LONGEST);
-            // A song is sung by nobody in particular: the speaker's name is for episodes.
-            let named = now.episode && !config.speaker.is_empty() && (config.speaker_always || larp::subtitle::speaker_names());
-            self.handle = if named { larp::subtitle::show_spoken(&config.speaker, &config.speaker_color, &cue.text, shown as u32) } else { larp::subtitle::show(&cue.text, shown as u32) };
+            // The speaker's name is for episodes; a song's words are the station's own.
+            let named = !config.speaker.is_empty() && (config.speaker_always || larp::subtitle::speaker_names());
+            self.handle = if !now.episode {
+                larp::subtitle::show_sung(if config.spotify_name.is_empty() { "Spotify" } else { &config.spotify_name }, &cue.text, shown as u32)
+            } else if named {
+                larp::subtitle::show_spoken(&config.speaker, &config.speaker_color, &cue.text, shown as u32)
+            } else {
+                larp::subtitle::show(&cue.text, shown as u32)
+            };
             LINE.store(self.handle, Ordering::SeqCst);
             if config.debug {
                 vicehook::log(&format!("Spotify: line at {:.2}s for {:.0} ms, handle {}: {}", at as f64 / 1000.0, shown, self.handle, cue.text));
@@ -722,12 +741,11 @@ impl Car {
         self.line = None;
     }
 
-    /// Someone at a keyboard, on the letters of the search: a key that has no job of its own here types
-    /// its letter, Backspace takes one away, Enter goes down to what was found.
+    /// Someone at a keyboard, on the letters of the search: a letter is typed. (Enter takes the
+    /// letter under the highlight, as A does; Backspace is seen to in `stay`.)
     fn types(&mut self, key: u32, config: &Config) -> bool {
-        let has_a_job = [config.previous, config.next, config.volume_down, config.volume_up, config.back, config.forward, config.play_pause, config.panel, config.tune_in, config.keep].contains(&key);
-        let stands_in = config.debug && [keys::SPACE, 0x46, 0x55, 0x4F].contains(&key);
-        if !self.browser.searching() || has_a_job || stands_in {
+        let has_a_job = [config.previous, config.next, config.volume_down, config.volume_up, config.back, config.forward, config.panel, config.tune_in].contains(&key);
+        if !self.browser.typing() || has_a_job || [keys::ENTER, stay::BACKSPACE].contains(&key) {
             return false;
         }
         crate::search::typed(key).is_some_and(|typed| self.browser.search.key(typed, &self.library))

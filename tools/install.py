@@ -3,6 +3,7 @@ Where that folder is is read from local.json (see local.example.json).
 
   python install.py status
   python install.py install [--test]     --test: also the Luau runtime and debug logging, for working on it
+  python install.py install --bridge     the owner's install with the Luau runtime and its loopback bridge, no debug
   python install.py uninstall [--purge]  --purge: also the settings file and what the plugin kept beside it
 
 Nothing is touched while the game runs. Every file put in place is listed in installed.json with its hash;
@@ -40,9 +41,9 @@ PLUGIN_INI = """# The Spotify station on the car radio. Restart the game after a
 #
 # Keys, working while the station is tuned in. A letter, a digit, or: Comma Period Minus Equals
 # LeftBracket RightBracket Space Enter Home End Insert Delete PageUp PageDown Left Right Up Down F1..F12.
-# Pause. With the radio menu open: take what is chosen.
+# Pause.
 play_pause = P
-# Back and forward in what plays. With the radio menu open: move through the library.
+# Back and forward in what plays.
 back = Comma
 forward = Period
 seek_seconds = 10
@@ -51,11 +52,9 @@ previous = PageUp
 next = PageDown
 volume_down = LeftBracket
 volume_up = RightBracket
-# With the radio menu open: back, and on the grid the next kind (Playlists, Podcasts, Albums, Settings).
+# Opens the panel (your library) in the car, and closes it. With the radio menu held open the Down arrow goes in
+# too. In it the arrows move, Enter takes, Backspace goes back. On a pad: the D-pad, A and B.
 panel = Home
-# With the radio menu open: keeps the panel on screen with the menu's key let go; then the arrows move
-# in it, Enter takes and Backspace goes back and closes. On a pad: LT and RT together.
-keep = Delete
 # Tunes the radio of the car you sit in to the station, without the radio menu.
 tune_in = End
 
@@ -128,11 +127,12 @@ def own_settings():
 def plan(test):
     files = [(BUNDLE / name, APP / name) for name in ["xinput1_4.dll", "vise_core.dll", "ViceHook.dll", "profiles/1.0.2.1.json", "profiles/natives.1.0.2.1.json"]]
     files += [(BUNDLE / "licenses" / name, APP / "licenses" / f"VISE-{name}") for name in ["VISE.txt", "vicehook.txt"]]
-    if test:
+    bridge = test or "--bridge" in sys.argv
+    if bridge:
         files += [(BUNDLE / "plugins" / "vise-luau.asi", APP / "plugins" / "vise-luau.asi"), (BUNDLE / "licenses" / "Luau.txt", APP / "licenses" / "VISE-Luau.txt")]
     files += [(PLUGIN, APP / "plugins" / "spotify_radio.asi"), (HERE / "plugin" / "LICENSE", APP / "plugins" / "spotify_radio" / "LICENSE.txt")]
     vise_ini = VISE_INI.format(luau="true" if test else "false")
-    if test:  # loopback-only debug bridge: run Luau in the game from a terminal while working on the plugin
+    if bridge:  # loopback-only debug bridge: run Luau in the game from a terminal while working on the plugin
         vise_ini += "\n[dev_bridge]\nenabled = true\nport = 19660\n"
     ini = PLUGIN_INI.format(debug="yes" if test else "no", color=COLOR, soloist=str(HERE / "soloist"))
     texts = [(vise_ini, APP / "vise.ini"), (ini + own_settings(), APP / "plugins" / "spotify_radio.ini")]
@@ -151,6 +151,9 @@ def install(test):
     if lists():
         uninstall(False, quiet=True)
     files, texts = plan(test)
+    stale = [str(src) for src in (HERE / "plugin" / "src").rglob("*.rs") if "bin" not in src.parts and PLUGIN.is_file() and src.stat().st_mtime > PLUGIN.stat().st_mtime]
+    if stale:
+        sys.exit("the built plugin is older than " + stale[0] + ": cargo build --release --lib first (--bins alone does not build it)")
     missing = [str(src) for src, _ in files if not src.is_file()]
     if missing:
         sys.exit("missing: " + ", ".join(missing))

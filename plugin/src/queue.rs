@@ -10,7 +10,7 @@ use crate::cues;
 use crate::library::Library;
 use crate::paint::{Canvas, Color, Face, Fonts, WHITE};
 use crate::remote::{Needs, View};
-use crate::screen::{HINTS_TOP, Hints, NOW, PANEL};
+use crate::screen::NOW;
 use crate::webapi::Entry;
 
 /// The covers of the strip, and where it is in the panel: under the block of what is playing.
@@ -22,10 +22,6 @@ const LABEL_BASE: i32 = NOW[1] + NOW[3] + 19;
 const STRIP_TOP: i32 = LABEL_BASE + 9;
 const GREY: Color = [179, 179, 179, 255];
 const NO_COVER: Color = [40, 40, 40, 255];
-/// Where the long press is offered at the panel's foot: after the pad's other buttons, and left of where
-/// the game lays its own card of the car over the panel's corner (from about 1280 on).
-const HINT_LEFT: f32 = 1030.0;
-const HINT_MOST: f32 = 1270.0;
 
 /// What comes next, from the answer of `GET /me/player/queue`: songs and episodes, the next one first.
 pub fn of_answer(answer: &Value) -> Vec<Entry> {
@@ -102,23 +98,9 @@ pub fn paint_strip(canvas: &mut Canvas, fonts: &Fonts, covers: &Covers, view: &V
     }
 }
 
-/// At the panel's foot, after the other buttons, while the listener is on a song: what a long press does.
-pub fn paint_hint(canvas: &mut Canvas, fonts: &Fonts, hints: &Hints, on_song: bool) {
-    // The long press is the pad's; while something is being said the foot is taken.
-    if !on_song || !hints.said.is_empty() || hints.hold[0].is_empty() {
-        return;
-    }
-    let (top, baseline, does) = ((HINTS_TOP + 28) as f32, (HINTS_TOP + 48) as f32, "Add to queue");
-    let wide = fonts.width(Face::Regular, 16.0, "Hold") + 8.0 + 26.0 + 10.0 + fonts.width(Face::Bold, 17.0, does);
-    let left = HINT_LEFT.min(HINT_MOST - wide).min(PANEL[0] as f32 - 40.0 - wide);
-    let x = canvas.text(fonts, Face::Regular, 16.0, left, baseline, GREY, "Hold") + 8.0;
-    canvas.circle(x + 13.0, top + 13.0, 13.0, [47, 127, 222, 255]);
-    canvas.text_mid(fonts, Face::Bold, 17.0, x + 13.0, top + 19.0, [0, 0, 0, 255], &hints.hold[0]);
-    canvas.text(fonts, Face::Bold, 17.0, x + 36.0, baseline, WHITE, does);
-}
-
 #[cfg(test)]
 mod tests {
+    use crate::screen::HINTS_TOP;
     use super::*;
     use crate::browse::Key;
     use crate::library::Source;

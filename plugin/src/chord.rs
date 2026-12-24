@@ -44,6 +44,7 @@ impl Chord {
 
     /// This frame's presses of the keyboard. With `debug`, the keyboard keys VODKA binds to the buttons
     /// (Space, F, U, O) stand in for X, Y, LT, RT, to try this without a pad.
+    #[allow(dead_code)]
     pub fn read(&mut self, keyboard: &Keyboard, debug: bool) -> Vec<Asked> {
         let button = |key: u32| match key {
             keys::SPACE if debug => keys::PAD_X,

@@ -1,4 +1,4 @@
-"""Builds Spotify-for-GTA-VI-Setup.exe with the mod inside.
+"""Builds AuxVI-Setup.exe with the mod inside.
 
   python installer/make.py --payload <the download zip, or a folder it was unpacked into> [--wait] [--jobs N] [--offline]
 
@@ -15,7 +15,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 NAMES = ["plugins/spotify_radio.asi", "plugins/spotify_radio/LICENSE.txt", "plugins/spotify_radio/DISCLAIMER.txt", "plugins/spotify_radio/INSTALL.txt"]
-EXE = "Spotify-for-GTA-VI-Setup.exe"
+EXE = "AuxVI-Setup.exe"
 
 
 def running():

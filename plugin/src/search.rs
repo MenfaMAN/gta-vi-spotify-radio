@@ -1,9 +1,8 @@
 //! Looking for something on Spotify from the pad: a kind of the panel under the radio menu. The words are
-//! put together on a strip of letters the triggers walk (a ring: past its end it begins again), the button
-//! that takes adds the letter the listener is on, the button that goes back takes the last one away, and
-//! leaves once there is none. A moment after the last letter Spotify is asked, on a thread of its own, and
-//! what it finds (songs, albums, playlists, podcasts) stands under the strip; the strip's two arrows lead
-//! down into it. Nothing is drawn here: `screen` paints this.
+//! put together on a keyboard laid out as any other (digits, QWERTY, a space bar) that is moved over; the button
+//! that takes adds the letter the listener is on. A moment after the last letter Spotify is asked, on a
+//! thread of its own, and what it finds (songs, albums, playlists, podcasts) stands under the letters.
+//! Nothing is drawn here: `screen` paints this.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -12,15 +11,20 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use crate::browse::Key;
+use crate::grid::Way;
 use crate::library::{Library, Source};
 use crate::webapi::{self, Api, Entry};
 
-/// The cells of the strip: the letters, an arrow down to what was found, the digits, a space, the letter
-/// taken away, and the arrow once more, so that it is never far.
-pub const CELLS: usize = 40;
-const FIRST_DIGIT: usize = 27;
-const SPACE_CELL: usize = 37;
-const DELETE_CELL: usize = 38;
+/// The cells of the keyboard: the letters, the digits, a space, the letter taken away.
+pub const CELLS: usize = 38;
+/// How wide the keyboard is, in halves of a key: its rows stand half a key apart, as on any keyboard.
+pub const COLUMNS: usize = 20;
+const LETTERS: [&str; 3] = ["qwertyuiop", "asdfghjkl", "zxcvbnm"];
+const DIGITS: &str = "1234567890";
+const FIRST_DIGIT: usize = 26;
+const SPACE_CELL: usize = 36;
+#[cfg(test)]
+const DELETE_CELL: usize = 37;
 /// Letters the words can have.
 pub const LONGEST: usize = 30;
 /// Fewer letters than this are not asked about.
@@ -28,6 +32,8 @@ const SHORTEST: usize = 2;
 /// What is found, a column each, and how many of each are shown.
 pub const KINDS: [&str; 4] = ["Songs", "Albums", "Playlists", "Podcasts"];
 pub const OF_A_KIND: usize = 5;
+/// How many of each there is room for under the letters of the panel.
+pub const SHOWN: usize = 4;
 /// Spotify gives ten of a kind at most to one question.
 const ASKED_OF_A_KIND: usize = 10;
 
@@ -46,17 +52,45 @@ pub enum Cell {
     Letter(char),
     Space,
     Delete,
-    /// Down into what was found.
-    Down,
 }
 
 pub fn cell(at: usize) -> Cell {
     match at {
-        0..=25 => Cell::Letter((b'a' + at as u8) as char),
-        FIRST_DIGIT..=36 => Cell::Letter((b'0' + (at - FIRST_DIGIT) as u8) as char),
         SPACE_CELL => Cell::Space,
-        DELETE_CELL => Cell::Delete,
-        _ => Cell::Down,
+        _ => LETTERS.into_iter().chain([DIGITS]).flat_map(str::chars).nth(at).map_or(Cell::Delete, Cell::Letter),
+    }
+}
+
+/// Where a cell lies on the keyboard: its row, where it begins and how wide it is, in halves of a key.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Spot {
+    pub row: usize,
+    pub column: usize,
+    pub wide: usize,
+}
+
+pub fn spot(at: usize) -> Spot {
+    match at {
+        0..10 => Spot { row: 1, column: 2 * at, wide: 2 },
+        10..19 => Spot { row: 2, column: 1 + 2 * (at - 10), wide: 2 },
+        19..FIRST_DIGIT => Spot { row: 3, column: 2 + 2 * (at - 19), wide: 2 },
+        FIRST_DIGIT..SPACE_CELL => Spot { row: 0, column: 2 * (at - FIRST_DIGIT), wide: 2 },
+        SPACE_CELL => Spot { row: 4, column: 4, wide: 12 },
+        _ => Spot { row: 3, column: 16, wide: 4 },
+    }
+}
+
+/// The cell a step that way from the one numbered `at`; None at the edge of the keyboard.
+pub fn beside(at: usize, way: Way) -> Option<usize> {
+    let from = spot(at);
+    // Up and down: the key whose middle is nearest, the left one of two.
+    let middle = |spot: Spot| 2 * spot.column + spot.wide;
+    let in_row = |row: usize| (0..CELLS).filter(move |to| spot(*to).row == row);
+    match way {
+        Way::Left => in_row(from.row).find(|to| spot(*to).column + spot(*to).wide == from.column),
+        Way::Right => in_row(from.row).find(|to| spot(*to).column == from.column + from.wide),
+        Way::Up => in_row(from.row.checked_sub(1)?).min_by_key(|to| middle(spot(*to)).abs_diff(middle(from))),
+        Way::Down => in_row(from.row + 1).min_by_key(|to| middle(spot(*to)).abs_diff(middle(from))),
     }
 }
 
@@ -87,7 +121,7 @@ impl Found {
     /// Where everything stands, in the order the triggers walk it: across the kinds, the best of each
     /// first. Gives the column and the row of each.
     pub fn places(&self) -> Vec<(usize, usize)> {
-        (0..OF_A_KIND).flat_map(|row| (0..KINDS.len()).map(move |column| (column, row))).filter(|(column, row)| *row < self.kinds[*column].len()).collect()
+        (0..SHOWN).flat_map(|row| (0..KINDS.len()).map(move |column| (column, row))).filter(|(column, row)| *row < self.kinds[*column].len()).collect()
     }
 
     pub fn len(&self) -> usize {
@@ -219,21 +253,15 @@ impl Search {
         self.at = 0;
     }
 
-    /// The next cell along the ring; the arrows are passed over while there is nothing to go down to.
-    fn step(&self, forward: bool, found: usize) -> usize {
-        let mut at = self.cell % CELLS;
-        loop {
-            at = if forward { (at + 1) % CELLS } else { (at + CELLS - 1) % CELLS };
-            if found > 0 || cell(at) != Cell::Down {
-                return at;
-            }
-        }
+    /// The next cell in their order, and round again.
+    fn step(&self, forward: bool) -> usize {
+        (self.cell % CELLS + if forward { 1 } else { CELLS - 1 }) % CELLS
     }
 
     /// One press of the pad.
     pub fn press(&mut self, key: Key, library: &Library) -> Did {
         let (found, _) = self.found(library);
-        let count = found.len();
+        let count = found.places().len();
         self.in_results = self.in_results && count > 0;
         if self.in_results {
             let at = self.at.min(count - 1);
@@ -254,19 +282,14 @@ impl Search {
             return Did::Nothing;
         }
         match key {
-            Key::Previous => self.cell = self.step(false, count),
-            Key::Next => self.cell = self.step(true, count),
+            Key::Previous => self.cell = self.step(false),
+            Key::Next => self.cell = self.step(true),
             Key::Back if self.text.is_empty() => return Did::Left,
             Key::Back => self.delete(),
             Key::Take => match cell(self.cell) {
                 Cell::Letter(letter) => self.add(letter),
                 Cell::Space => self.add(' '),
                 Cell::Delete => self.delete(),
-                Cell::Down if count > 0 => {
-                    self.in_results = true;
-                    self.at = self.at.min(count - 1);
-                }
-                Cell::Down => {}
             },
         }
         Did::Nothing
@@ -281,7 +304,7 @@ impl Search {
             Typed::Letter(letter) => self.add(letter),
             Typed::Backspace => self.delete(),
             Typed::Enter => {
-                let count = self.found(library).0.len();
+                let count = self.found(library).0.places().len();
                 self.in_results = count > 0;
                 self.at = self.at.min(count.saturating_sub(1));
             }
@@ -432,23 +455,31 @@ mod tests {
     }
 
     #[test]
-    fn the_strip_is_a_ring_of_letters_digits_space_and_delete_and_the_buttons_type_on_it() {
+    fn the_keyboard_is_letters_digits_space_and_delete_and_the_buttons_type_on_it() {
         configure(600, true);
         let library = Library::with(&[]);
         let mut search = Search::default();
         let all: String = (0..CELLS).filter_map(|at| if let Cell::Letter(letter) = cell(at) { Some(letter) } else { None }).collect();
-        assert_eq!(all, "abcdefghijklmnopqrstuvwxyz0123456789");
-        assert_eq!((cell(26), cell(37), cell(38), cell(39)), (Cell::Down, Cell::Space, Cell::Delete, Cell::Down));
-        // Back from the first letter the ring goes on at its end; with nothing found the arrows are passed over.
+        assert_eq!(all, "qwertyuiopasdfghjklzxcvbnm1234567890");
+        assert_eq!((cell(26), cell(36), cell(37)), (Cell::Letter('1'), Cell::Space, Cell::Delete));
         search.press(Key::Previous, &library);
         assert_eq!(cell(search.cell), Cell::Delete);
         search.press(Key::Next, &library);
-        assert_eq!(cell(search.cell), Cell::Letter('a'));
-        for _ in 0..26 {
-            search.press(Key::Next, &library);
+        assert_eq!(cell(search.cell), Cell::Letter('q'));
+        // Laid out as a keyboard: every step lands on a neighbour, and back again.
+        let key = |letter: char| (0..CELLS).find(|at| cell(*at) == Cell::Letter(letter)).unwrap();
+        let rows: Vec<String> = (0..4).map(|row| (0..CELLS).filter(|at| spot(*at).row == row).filter_map(|at| if let Cell::Letter(letter) = cell(at) { Some(letter) } else { None }).collect()).collect();
+        assert_eq!(rows, ["1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm"]);
+        for (from, way, to) in [('q', Way::Up, '1'), ('1', Way::Down, 'q'), ('p', Way::Down, 'l'), ('0', Way::Down, 'p'), ('g', Way::Up, 't'), ('g', Way::Down, 'v'), ('g', Way::Right, 'h'), ('m', Way::Left, 'n')] {
+            assert_eq!(beside(key(from), way), Some(key(to)), "{from} {way:?}");
         }
-        assert_eq!(cell(search.cell), Cell::Letter('0'));
-        search.cell = 0;
+        assert_eq!((beside(key('m'), Way::Right), beside(DELETE_CELL, Way::Right), beside(key('l'), Way::Right), beside(key('5'), Way::Up)), (Some(DELETE_CELL), None, None, None));
+        assert_eq!((beside(DELETE_CELL, Way::Down), beside(key('z'), Way::Down), beside(SPACE_CELL, Way::Down), beside(SPACE_CELL, Way::Up)), (Some(SPACE_CELL), Some(SPACE_CELL), None, Some(key('v'))));
+        for at in 0..CELLS {
+            for (way, back) in [(Way::Right, Way::Left), (Way::Left, Way::Right)] {
+                assert!(beside(at, way).is_none_or(|to| beside(to, back) == Some(at)));
+            }
+        }
         // A space does not lead, nor double; the words end at their longest.
         typing(&mut search, &library, " daft  punk 2");
         assert_eq!(search.text, "daft punk 2");
@@ -511,13 +542,7 @@ mod tests {
         search.answer("da", Ok(found()));
         assert_eq!(search.found(&library), (Arc::new(found()), State::Done));
         assert_eq!(found().places(), [(0, 0), (1, 0), (3, 0), (0, 1), (3, 1), (0, 2)]);
-        // The nearest arrow from the first letter is one step back; the other stands after the letters.
-        search.press(Key::Previous, &library);
-        assert_eq!((search.cell, cell(search.cell)), (CELLS - 1, Cell::Down));
-        search.cell = 25;
-        search.press(Key::Next, &library);
-        assert_eq!(cell(search.cell), Cell::Down);
-        search.press(Key::Take, &library);
+        search.key(Typed::Enter, &library);
         assert_eq!((search.in_results, search.at, search.back_word()), (true, 0, Some("Letters")));
         assert_eq!(search.press(Key::Take, &library), Did::Play(found().kinds[0][0].clone()));
         search.press(Key::Next, &library);
@@ -530,7 +555,7 @@ mod tests {
         // Back up to the letters: by the button that goes back, or by walking off the first one.
         assert_eq!(search.press(Key::Back, &library), Did::Nothing);
         assert_eq!((search.in_results, search.text.as_str()), (false, "da"));
-        search.press(Key::Take, &library);
+        search.key(Typed::Enter, &library);
         assert_eq!((search.in_results, search.at), (true, 5));
         for _ in 0..6 {
             search.press(Key::Previous, &library);
@@ -539,7 +564,7 @@ mod tests {
         // A letter more: what was found stays in view until the next answer, and the first one leads again.
         search.cell = 0;
         search.press(Key::Take, &library);
-        assert_eq!((search.text.as_str(), search.at), ("daa", 0));
+        assert_eq!((search.text.as_str(), search.at), ("daq", 0));
         search.answers().asking = Some("daa".into());
         assert_eq!(search.found(&library), (Arc::new(found()), State::Looking));
         // The words taken away again: nothing is shown, and the listener is not left down there.

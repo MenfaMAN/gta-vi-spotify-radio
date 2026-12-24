@@ -11,6 +11,8 @@ pub const TABS: [&str; 6] = ["Home", "Playlists", "Podcasts", "Albums", "Setting
 /// The first kind is a page as Spotify's own Home is: what was played lately, then shelves of the library.
 pub const HOME: usize = 0;
 pub const PLAYLISTS: usize = 1;
+pub const PODCASTS: usize = 2;
+pub const ALBUMS: usize = 3;
 /// The last kind is no part of the library: the rows of the station's settings.
 pub const SETTINGS: usize = 4;
 /// Home: the tiles at its top in a row and the rows of them, and the covers of a shelf.
@@ -24,6 +26,8 @@ pub const LIST_ROWS: usize = 7;
 pub const BUTTONS: usize = 2;
 /// Looking for something on all of Spotify: `search` holds what is typed and found.
 pub const SEARCH: usize = 5;
+/// The kinds as they stand along the top.
+pub const ORDER: [usize; TABS.len()] = [HOME, SEARCH, PLAYLISTS, PODCASTS, ALBUMS, SETTINGS];
 
 /// A part of Home: the tiles at its top (they have no title), or a titled row of covers.
 #[derive(Debug, Clone, PartialEq)]
@@ -191,6 +195,18 @@ impl Browser {
         }
     }
 
+    /// The radio menu was opened: the kind in view is shown from outside, with nothing opened in it.
+    pub fn look(&mut self) {
+        (self.chip, self.device, self.detail) = (None, None, None);
+        (self.on_now, self.tabs) = (false, true);
+        self.search.in_results = false;
+    }
+
+    /// The listener goes into the panel: always on the row of kinds, on the kind in view.
+    pub fn enter(&mut self) {
+        self.look();
+    }
+
     /// The cover the listener is on in the grid, and the first row in view.
     pub fn at(&self) -> usize {
         self.at[self.tab]
@@ -234,6 +250,11 @@ impl Browser {
     /// On the letters of the search or on what it found: the presses are `search`'s.
     pub fn searching(&self) -> bool {
         self.tab == SEARCH && self.detail.is_none() && !self.on_now && !self.tabs
+    }
+
+    /// On the letters of the search: a keyboard's letters are typed.
+    pub fn typing(&self) -> bool {
+        self.searching() && self.chip.is_none() && self.device.is_none() && !self.search.in_results
     }
 
     /// Puts the listener on the cover numbered `at` of the kind in view, and keeps that cover in view.

@@ -9,7 +9,7 @@ use crate::app::{App, Around};
 use crate::config::{self, Config, Hold};
 use crate::covers::Covers;
 use crate::glass::{self, Did, Glass, Pane, Place, Press, Quad};
-use crate::inside::{Closed, Inside, Ways};
+use crate::inside::{Inside, Ways};
 use crate::keys::{self, Keyboard};
 use crate::larp::phone as game;
 use crate::library::Library;
@@ -45,51 +45,6 @@ const PRESS_HOLDS: Duration = Duration::from_millis(250);
 const BACK_LINGERS: Duration = Duration::from_millis(350);
 /// Debug: a phone that is in the hand for this long while VISE does not call it up is written down.
 const NOT_CALLED_UP: Duration = Duration::from_millis(2500);
-/// After Back the home screen's tiles are back in its list and the game has its focus on the first of them:
-/// the focus is walked back to our tile with the game's own actions, for this long at most and with this
-/// many presses at most. The tiles stand four to a row.
-const REFOCUS_FOR: Duration = Duration::from_millis(2500);
-const REFOCUS_PRESSES: u32 = 14;
-/// Turns the game is given to say where its focus is, once the tiles are back (it puts it on the first of
-/// them a turn or two later): until then VISE still names our tile, and that is not believed.
-const REFOCUS_RESTS: u32 = 6;
-const ACROSS: i32 = 4;
-
-/// The walk of the home screen's focus back to our tile: since when, the slot of our tile, the slot the
-/// focus is taken to be on, how many presses went out, how many turns to rest, and how many turns the
-/// game's word on where the focus is was waited for.
-#[derive(Debug, Clone, Copy)]
-struct Refocus {
-    since: Instant,
-    to: i32,
-    at: i32,
-    presses: u32,
-    rest: u32,
-    waited: u32,
-    /// Turns so far; the game has named another tile than ours since the tiles came back; and whether the
-    /// name under the tiles showed, to be shown again at the walk's end.
-    turns: u32,
-    told: bool,
-    left: Closed,
-}
-
-/// Which way the focus goes from `at` to reach `to` (0 up, 1 down, 2 left, 3 right), and where that takes it.
-pub fn toward(at: i32, to: i32) -> Option<(usize, i32)> {
-    let ((row, column), (to_row, to_column)) = ((at / ACROSS, at % ACROSS), (to / ACROSS, to % ACROSS));
-    if at < 0 || to < 0 || at == to {
-        None
-    } else if row > to_row {
-        Some((0, at - ACROSS))
-    } else if row < to_row {
-        // The last row may be short: the game then goes to its last tile.
-        Some((1, (at + ACROSS).min(to.max(to_row * ACROSS))))
-    } else if column > to_column {
-        Some((2, at - 1))
-    } else {
-        Some((3, at + 1))
-    }
-}
-
 /// The phone as the game's model of it.
 const PHONE_MODEL: u64 = 0x27FF_07A6_69B1_98F4;
 const BACKSPACE: u32 = 0x08;
@@ -147,13 +102,12 @@ struct Tuning {
     fade: f32,
     inside: bool,
     ways: Ways,
-    nav: u32,
     prompts: bool,
 }
 
 impl Tuning {
     fn of(config: &Config) -> Tuning {
-        Tuning { car: config.phone_car, foot: config.phone_foot, card: config.debug && config.phone_card, track: config.phone_track, pane: config.phone_pane, hold: config.phone_hold, guard: config.phone_guard, disable: config.phone_disable, gauge: config.debug && config.phone_gauge, lead: config.phone_lead, order: if config.debug { config.phone_order } else { -1 }, rt: if config.debug { config.phone_rt } else { 0 }, trace: config.debug && config.phone_trace, fade: config.phone_fade, inside: config.phone_inside, ways: if config.debug { Ways { hide: config.phone_hide, top: config.phone_top, poke: config.phone_poke, debug: true } } else { Ways { hide: crate::inside::AS_IT_COMES, top: 54, poke: [0; 5], debug: false } }, nav: config.phone_nav, prompts: config.phone_prompts }
+        Tuning { car: config.phone_car, foot: config.phone_foot, card: config.debug && config.phone_card, track: config.phone_track, pane: config.phone_pane, hold: config.phone_hold, guard: config.phone_guard, disable: config.phone_disable, gauge: config.debug && config.phone_gauge, lead: config.phone_lead, order: if config.debug { config.phone_order } else { -1 }, rt: if config.debug { config.phone_rt } else { 0 }, trace: config.debug && config.phone_trace, fade: config.phone_fade, inside: config.phone_inside, ways: if config.debug { Ways { hide: config.phone_hide, top: config.phone_top, poke: config.phone_poke, debug: true } } else { Ways { hide: crate::inside::AS_IT_COMES, top: 54, poke: [0; 5], debug: false } }, prompts: config.phone_prompts }
     }
 }
 
@@ -375,10 +329,6 @@ pub struct Phone {
     /// Debug: the field tried with `phone_poke` and what it had; the home screen's words as last written
     /// down, and when they were last looked at.
     poked: Option<([u64; 5], u64)>,
-    /// The slot our tile has on the home screen (as VISE said when the app was opened from it), and the walk
-    /// of the home's focus back to it after Back.
-    slot: i32,
-    refocus: Option<Refocus>,
     /// The prompts of ours the game lists while the app is open.
     prompts: Vec<u32>,
     home_said: Vec<u64>,
@@ -396,7 +346,7 @@ impl Phone {
         if glass.is_none() {
             vicehook::log("Spotify: phone: none of the fonts we draw with is on this PC: no app on the phone");
         }
-        Phone { glass, icon: None, tile: None, asked_at: None, life: Life::default(), app: App::default(), player: Arc::default(), armed: false, pictures: [None; 3], said: None, up: false, up_since: None, last: None, pressed_at: None, back_at: None, drawn_as: None, read: None, read_at: None, probed_at: None, facts: Facts::default(), before: None, trace: None, targets_at: None, walled_at: None, walls: 0, inside: None, unseen: false, way: 0, poked: None, slot: -1, refocus: None, prompts: Vec::new(), home_said: Vec::new(), home_looked_at: None, shows: 1.0, steady_since: None, turned_at: None }
+        Phone { glass, icon: None, tile: None, asked_at: None, life: Life::default(), app: App::default(), player: Arc::default(), armed: false, pictures: [None; 3], said: None, up: false, up_since: None, last: None, pressed_at: None, back_at: None, drawn_as: None, read: None, read_at: None, probed_at: None, facts: Facts::default(), before: None, trace: None, targets_at: None, walled_at: None, walls: 0, inside: None, unseen: false, way: 0, poked: None, prompts: Vec::new(), home_said: Vec::new(), home_looked_at: None, shows: 1.0, steady_since: None, turned_at: None }
     }
 
     pub fn is_open(&self) -> bool {
@@ -425,10 +375,7 @@ impl Phone {
             game::prompt_gone(prompt);
         }
         if let Some(inside) = self.inside.take() {
-            inside.close(game::is_up().unwrap_or(false), false);
-        }
-        if let Some(walk) = self.refocus.take() {
-            walk.left.show_name();
+            inside.close(game::is_up().unwrap_or(false));
         }
     }
 
@@ -649,9 +596,6 @@ impl Phone {
             self.said = None;
             self.drawn_as = None;
             (self.shows, self.steady_since) = (1.0, None);
-            // Where our tile is on the home screen: the focus is on it, since it was opened from there.
-            self.slot = game::screen().filter(|screen| Some(screen.focus_tile) == self.tile).map_or(-1, |screen| screen.focus_slot);
-            self.refocus = None;
             let claimed = self.tile.and_then(|tile| game::claim(tile, true, LABEL));
             vicehook::log(&format!("Spotify: phone: the app is open (VISE answered the claim with {claimed:?})"));
         }
@@ -695,11 +639,8 @@ impl Phone {
                 game::prompt_gone(prompt);
             }
             if let Some(inside) = self.inside.take() {
-                let walks = step.closed == Some(Why::Back) && self.slot > 0 && tuning.nav & 7 != 0;
-                let left = inside.close(up, walks);
-                if left.refilled && walks {
-                    self.refocus = Some(Refocus { since: Instant::now(), to: self.slot, at: 0, presses: 0, rest: 0, waited: 0, turns: 0, told: false, left });
-                }
+                // The home's focus is left where the game puts it.
+                inside.close(up);
             }
         } else if self.inside.is_some() {
             let said = self.said.as_ref().filter(|(_, until)| Instant::now() < *until).map(|(text, _)| text.clone()).unwrap_or_default();
@@ -712,46 +653,8 @@ impl Phone {
             };
             if !kept {
                 if let Some(inside) = self.inside.take() {
-                    inside.close(up, false);
+                    inside.close(up);
                 }
-            }
-        }
-        if let Some(mut walk) = self.refocus.take() {
-            let on = game::screen().map(|screen| (screen.focus_kind, screen.focus_tile, screen.focus_slot));
-            let ours = matches!((on, self.tile), (Some((1, tile, _)), Some(ours)) if tile == ours);
-            walk.turns += 1;
-            walk.told |= !ours && on.is_some_and(|(kind, _, slot)| kind != 0 && slot >= 0);
-            // Until the game has put its focus on the first tile, VISE still names ours: not believed at first.
-            let sure = walk.told || walk.turns > REFOCUS_RESTS;
-            let there = ours && sure;
-            if !up || there || walk.since.elapsed() > REFOCUS_FOR || walk.presses > REFOCUS_PRESSES {
-                if up {
-                    walk.left.show_name();
-                }
-                vicehook::log(&format!("Spotify: phone: the home screen's focus is {} our tile (slot {}) after {} presses, {} turns and {} ms; VISE: {on:?}", if there { "back on" } else { "NOT on" }, walk.to, walk.presses, walk.turns, walk.since.elapsed().as_millis()));
-            } else {
-                // The listener's own presses are kept from the game until the focus is where it was.
-                vicehook::keep_keys_from_game(if at_wheel { &BLOCKED } else { &BLOCKED_ON_FOOT });
-                walk.left.keep_name_away();
-                if !sure || walk.rest > 0 {
-                    walk.rest = walk.rest.saturating_sub(1);
-                } else if let Some((way, next)) = toward(if walk.presses == 0 { on.filter(|(kind, _, slot)| *kind != 0 && *slot >= 0).map_or(walk.at, |(_, _, slot)| slot) } else { walk.at }, walk.to) {
-                    game::press_action(game::WALKS[usize::from(tuning.nav & 8 != 0)][way], tuning.nav & 7);
-                    if config.debug {
-                        vicehook::log(&format!("Spotify: phone: refocus: press {} ({}) from slot {} towards {}; VISE: {on:?}", walk.presses + 1, ["up", "down", "left", "right"][way], walk.at, walk.to));
-                    }
-                    (walk.at, walk.presses, walk.rest, walk.waited) = (next, walk.presses + 1, 1, 0);
-                } else {
-                    // Walked as far as reckoned: the game's own word decides, after a moment for it to come.
-                    walk.waited += 1;
-                    if walk.waited >= 6 {
-                        (walk.at, walk.waited) = (on.map_or(0, |(_, _, slot)| slot.max(0)), 0);
-                        if walk.at == walk.to {
-                            walk.at = 0;
-                        }
-                    }
-                }
-                self.refocus = Some(walk);
             }
         }
         if step.block {
@@ -1022,32 +925,8 @@ mod tests {
         assert_eq!((gone, faded(0.0, false, Duration::from_millis(50), turn, 0.3)), (0.0, 0.0));
         let back = (0..5).fold(0.0, |shows, _| faded(shows, false, Duration::from_millis(200), turn, 0.3));
         assert_eq!((back, faded(0.4, true, Duration::ZERO, turn, 0.0)), (1.0, 1.0));
-        // The home's focus is walked down to our tile's row first, then along it; a short last row is reckoned with.
-        assert_eq!((toward(0, 14), toward(4, 14), toward(8, 14), toward(12, 14), toward(13, 14), toward(14, 14)), (Some((1, 4)), Some((1, 8)), Some((1, 12)), Some((3, 13)), Some((3, 14)), None));
-        assert_eq!((toward(3, 14), toward(11, 14), toward(15, 5), toward(6, 5), toward(-1, 3)), (Some((1, 7)), Some((1, 14)), Some((0, 11)), Some((2, 5)), None));
         // Ctrl goes back on foot only.
         assert!(goes_back(0x11, false) && !goes_back(0x11, true) && goes_back(KEY_R, true) && !goes_back(keys::SPACE, false));
-    }
-
-    #[test]
-    fn the_homes_focus_is_walked_to_our_tile_by_rows_then_along_the_row() {
-        // From the first tile to the fifteenth of a grid four across: three down, two right, and there.
-        let (mut at, mut ways) = (0, Vec::new());
-        while let Some((way, next)) = toward(at, 14) {
-            ways.push(way);
-            at = next;
-        }
-        assert_eq!((ways, at), (vec![1, 1, 1, 3, 3], 14));
-        // From anywhere, every tile is reached in six presses at most, and the walk never leaves the grid.
-        for (from, to) in (0..16).flat_map(|from| (0..16).map(move |to| (from, to))) {
-            let (mut at, mut presses) = (from, 0);
-            while let Some((_, next)) = toward(at, to) {
-                assert!((0..16).contains(&next), "{from} to {to} went to {next}");
-                (at, presses) = (next, presses + 1);
-                assert!(presses <= 6, "{from} to {to} takes more than six presses");
-            }
-            assert_eq!(at, to);
-        }
     }
 
     #[test]

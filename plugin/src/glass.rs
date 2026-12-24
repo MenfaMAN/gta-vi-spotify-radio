@@ -634,7 +634,7 @@ impl Glass {
             (Some(detail), Some(listing)) => format!("{:?} {} {} {}", detail.source, detail.first, listing.rows.len(), listing.done),
             _ => format!("{} {} {}", nav.tab, nav.first(), rows.len()),
         };
-        let painted_for = format!("{view} {} {} {} {} {} {} {:?} {tuned} {said} {accent:?} {}", library.version(), now.uri, now.paused, now.shuffle, now.cover, now.episode, now.app, library.connected());
+        let painted_for = format!("{view} {} {} {} {} {} {} {} {:?} {tuned} {said} {accent:?} {}", crate::larp::on_headphones(), library.version(), now.uri, now.paused, now.shuffle, now.cover, now.episode, now.app, library.connected());
         if painted_for != self.painted_for || fresh {
             self.painted_for = painted_for;
             let Layer { canvas, version, .. } = &mut self.layers[PAGE_LAYER];
@@ -884,8 +884,9 @@ fn paint_playing(canvas: &mut Canvas, fonts: &Fonts, covers: &Covers, now: &Now,
     canvas.text_mid(fonts, Face::Bold, 17.0, middle, 812.0, if now.paused { WHITE } else { accent }, screen::state_with_shuffle(now));
     let foot = match now.app {
         App::Open | App::Closed => "From the Spotify app on this PC",
+        App::NotUsed if tuned && crate::larp::on_headphones() => "Playing on your headphones",
         App::NotUsed if tuned => "Playing on the car radio",
-        App::NotUsed => "Heard on the car radio: tune it to Spotify",
+        App::NotUsed => "Press play to hear it",
     };
     canvas.text_mid(fonts, Face::Regular, 16.0, middle, 872.0, GREY, foot);
 }

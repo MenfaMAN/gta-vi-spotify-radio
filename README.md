@@ -1,21 +1,34 @@
-# Spotify for GTA VI
+# AuxVI
 
-[![Latest release](https://img.shields.io/github/v/release/MenfaMAN/gta-vi-spotify-radio?label=release&color=ff6eb4)](https://github.com/MenfaMAN/gta-vi-spotify-radio/releases/latest)
+[![Latest release](https://img.shields.io/github/v/release/MenfaMAN/auxvi?label=release&color=ff6eb4)](https://github.com/MenfaMAN/auxvi/releases/latest)
 [![Licence: AGPL-3.0-only](https://img.shields.io/badge/licence-AGPL--3.0--only-555)](LICENSE)
 
-**Play your Spotify in GTA VI (GTA 6): your playlists, albums and podcasts on the in-game car radio,
-with your library inside the game's own radio menu. A free, open-source mod.**
+**Your whole Spotify library, inside GTA VI's (GTA 6) own radio menu. Browse covers, search, pick a song
+and keep driving. A free, open-source mod for the PC version.**
 
-**[Website](https://menfaman.github.io/gta-vi-spotify-radio/)** · **[Download the latest release](https://github.com/MenfaMAN/gta-vi-spotify-radio/releases/latest)** · [Install](#install) · [What you get](#what-you-get) · [Controls](#controls)
+**[Website](https://menfaman.github.io/auxvi/)** · **[Download](https://github.com/MenfaMAN/auxvi/releases/latest)** · [Install](#install) · [What you get](#what-you-get) · [Controls](#controls)
 
-Hold the radio button, land on the Spotify tile, and your library opens right under the radio bar:
-covers, playlists, podcasts, albums, what is playing. Pick with the triggers, keep driving. The sound
-comes out of the car like any other station, with the lyrics of the song in time on the game's own
-subtitle line, and subtitles for podcast episodes.
+![AuxVI: your Spotify library with covers, under GTA VI's radio menu](docs/media/home.jpg)
 
-![Spotify for GTA VI: Home, with what you played lately, under the game's radio menu](docs/media/home.jpg)
+Most Spotify mods add a station that plays whatever the desktop app is playing: to change the playlist you
+leave the game. **AuxVI puts the library itself in the radio menu.** Hold D-pad Left on the Spotify station
+and your playlists, albums, podcasts and search open right under the radio bar.
+
+- **Browse while you drive.** Home, Search, Playlists, Podcasts and Albums as covers. Hold D-pad Left, move
+  with the right stick, `A` plays. The triggers stay the car's.
+- **It follows you out of the car.** On foot the same menu works through the game's own headphones. There is a
+  Spotify app for the in-game phone too: press play there and your character puts their headphones on. The phone
+  app is off as it comes; `phone = yes` in `plugins/spotify_radio.ini` switches it on.
+- **Podcasts too.** Your shows, their episodes and how far you got.
+- **Lyrics on the game's own subtitle line**, in time with the song, in italics and light yellow so they never pass
+  for dialogue. Off until you switch them on.
+- **Real radio sound.** It plays through the game's radio, so it sounds like it comes from the car. No overlay:
+  DLSS frame generation stays on.
 
 ![Walking the Spotify library with the pad in GTA VI](docs/media/demo.gif)
+
+*AuxVI was called "Spotify for GTA VI" up to 0.4.0. Same mod, same files: install over the old one and your
+settings and login stay.*
 
 > **Unofficial, and at your own risk.** This mod is not made or approved by Spotify, Rockstar Games or
 > Take-Two. It comes with no warranty, its authors are not liable for anything that comes of using it,
@@ -35,8 +48,8 @@ subtitle line, and subtitles for podcast episodes.
 
 ## Install
 
-**With the set-up program.** Take `Spotify-for-GTA-VI-Setup.exe` from
-[Releases](https://github.com/MenfaMAN/gta-vi-spotify-radio/releases/latest) and run it with the game closed. It finds the
+**With the set-up program.** Take `AuxVI-Setup.exe` from
+[Releases](https://github.com/MenfaMAN/auxvi/releases/latest) and run it with the game closed. It finds the
 folder that has `vodka.exe` (or you show it), says what is there and what is missing, fetches the VISE
 loader if you have none, and installs, updates or removes the mod. One small window, no admin rights.
 Windows will warn that it does not know the publisher: the program is not signed (a certificate costs
@@ -50,8 +63,8 @@ not run it, use the zip.
 1. **Have the VISE loader** in the folder that has `vodka.exe`:
    [runner bundle 0.9.5](https://github.com/letilav0/VISE/releases/tag/v0.9.5) (see
    [What you need](#what-you-need)).
-2. **Unpack the zip.** Take `gta-vi-spotify-radio-<version>.zip` from
-   [Releases](https://github.com/MenfaMAN/gta-vi-spotify-radio/releases/latest) and unpack it into that same folder. An
+2. **Unpack the zip.** Take `auxvi-<version>.zip` from
+   [Releases](https://github.com/MenfaMAN/auxvi/releases/latest) and unpack it into that same folder. An
    update is the same: unpack the newer zip over the old files; your settings and your login stay.
 
 **Then play.** Open the Spotify app on the PC, start the game, get in a car, hold the radio button and
@@ -71,7 +84,7 @@ Paste this to your AI agent, with your own folder in it. It installs the ready-m
 nothing has to be built and no Rust or Python is needed:
 
 ```
-Install the "Spotify for GTA VI" mod from https://github.com/MenfaMAN/gta-vi-spotify-radio on this PC: read AGENTS.md there
+Install the "AuxVI" mod from https://github.com/MenfaMAN/auxvi on this PC: read AGENTS.md there
 and follow "Install from the release" for my game folder "<the folder that has vodka.exe>", with the game
 closed. Show me the disclaimer first, then tell me what to do in the game to connect my Spotify account.
 ```
@@ -105,26 +118,27 @@ Or do it yourself: [Install](#install) above is a zip to unpack, and
   covers; open one for its songs or episodes, with Play and Shuffle. A now-playing card with cover,
   progress and time sits next to it. It appears by itself when the menu is on the station and goes away
   with it.
-- **Search.** A kind of its own in the same panel: a strip of letters walked with the triggers, and
-  what Spotify finds under it as covers (songs, albums, playlists, podcasts), to play or open.
+- **Search.** Next to Home in the same panel: a QWERTY keyboard for the right stick, and
+  what Spotify finds under them as covers (songs, albums, playlists, podcasts), to play or open.
 - **Shuffle, repeat, the queue and your devices.** Three chips above the cover flip shuffle and repeat
   and open the devices of your account, to move the music to another one and back to the car. What
-  comes next is shown under what is playing, and a held `X` on a song adds it to the queue.
+  comes next is shown under what is playing, and a held `A` on a song adds it to the queue.
 - **A Spotify app on the game's phone (off as it comes).** A tile on the phone's home screen opens
   the app inside the phone's own screen, in the car and on foot: the game itself draws the page on
   the glass, lit and slanted as the phone is held and behind the thumb. It is laid out as a music
   app on a phone is: a bar at the foot with Home, Search and Your Library, a small bar of what
   plays that opens its own page (cover, progress, shuffle, previous, pause, next, repeat, the
   devices of your account, what comes next), a keyboard on the glass for Search. The D-pad moves,
-  A takes, B goes back level by level and out to the home screen, where the highlight is on the
-  Spotify tile again. While the app is open the home screen's tiles, its Reminders box and the name
+  A takes, B goes back level by level and out to the home screen.
+  While the app is open the home screen's tiles, its Reminders box and the name
   under the tiles are taken away, and the game's list of prompts says SELECT and BACK, as it does
   in the phone's own apps, in place of the home screen's three; all of it is put back when you
-  leave. The tile is added through VISE: no changed runner. Switch it on with
+  leave. Play is heard on what you listen with: the radio of the car you sit in, or on foot your
+  headphones, which it puts on for you when you own a pair; with neither it tells you to buy some first. The tile is added through VISE: no
+  changed runner. Switch it on with
   `phone = yes` in `plugins\spotify_radio.ini`. Known: the phone's line of time and weather stays
   at the top of the glass, as a phone's status bar does (the game draws it itself and nothing was
-  found that takes it away); after B the highlight is seen to step from the first tile to the
-  Spotify tile for about half a second; raised while one of the game's own notices is up (seen
+  found that takes it away); raised while one of the game's own notices is up (seen
   right after loading), the phone opens that notice's app and has no home screen: put it away and
   raise it again; and it was tried with the keyboard only, not with a controller. On a game build
   the plugin does not know (`phone_inside = no` does the same) the page is laid over the picture
@@ -144,11 +158,10 @@ Or do it yourself: [Install](#install) above is a zip to unpack, and
 - **A settings page in the same menu.** Connect your account from inside the game: the page says what
   is still missing and its button does the next step (opens the right web page, takes the key you
   copied there, fills in the form for your Spotify app, opens the login). On the same page: subtitles on or off, a volume boost,
-  how much of the game shows through the panel, its colour, and whether a held trigger keeps moving.
+  how much of the game shows through the panel, its colour, and how long it stays without a press.
   What you set is kept between sessions.
-- **Made for the pad.** The left thumb holds the radio menu open, so everything else is on the right
-  hand: triggers move, X picks, Y goes back. Or pull both triggers once and let go: the panel stays, and
-  the D-pad moves in it in four directions, A picks, B goes back. Keyboard keys exist for all of it.
+- **Made for the pad.** Hold D-pad Left, and the right stick moves, `A` picks, `B` goes back. The triggers stay the
+  car's. Let go of the radio button and the panel is gone. Keyboard keys exist for all of it.
 - **Light.** No browser is run beside the game. Inside the game the plugin holds 3 to 4 MB of memory
   before its panel is first opened, 8 to 15 MB while the panel is open and 4 to 6 MB once it is closed
   again, and it leaves no pictures with the game while none is shown, beyond a few hundred bytes and
@@ -211,40 +224,38 @@ not in the figures and which figure was read in which launch is in [MEMORY.md](M
 
 ## Controls
 
-All of this is while the radio menu is held open on the station (D-pad Left).
+The same with headphones or earbuds on, on foot: the game sells them at its Electronics shops, and with them
+on D-pad Left opens its radio menu there too.
+
+1. **Hold D-pad Left** on the Spotify station, and keep it held. The radio menu opens with your library
+   under it, the world slowed behind them. Let go and all of it is gone.
+2. **Push the right stick down**, into the panel (on a keyboard: the Down arrow; there you can let go of Left). You are on the row Home, Search, Playlists, Podcasts, Albums, Settings:
+   left and right change it, Down goes into it.
+3. **`A` picks, `B` goes back** one step, and from the top row out of the panel.
 
 | Pad | Keyboard | Does |
 | --- | --- | --- |
-| `LT` `RT` | `,` `.` | Move the highlight (hold a trigger to keep moving) |
-| `X` | `P` | Open or play what is highlighted; on the now-playing card: pause |
-| `Y` | `Home` | Back; on the grid: next kind (Home, Playlists, Podcasts, Albums, Settings, Search) |
-| hold `X` on a song | | Add it to the queue |
-| hold `X` + `LT` `RT` | `PageUp` `PageDown` | Previous / next track |
-| hold `Y` + `LT` `RT` | `[` `]` | Volume |
-| hold `Y` | | Leap to the next row or shelf, and on again while it is held |
-| `LT` + `RT` together | `Delete` | Keep the panel open: let go of D-pad Left, see below |
+| *With the radio menu held open* | | |
+| right stick down | Down arrow | Go into the panel |
+| `X` | `P` | Pause and play |
+| `Y` | `PageDown` | Next track |
+| *In the panel, Left still held* | | |
+| right stick | arrows | Move (keep it pushed to keep moving) |
+| `A` | `Enter` | Open or play what is highlighted |
+| `B` | `Backspace` | One step back; on the top row: back to the radio menu (keyboard: close) |
+| let go of D-pad left | hold `Backspace` | Close from anywhere |
+| hold `A` + right stick left / right | `PageUp` `PageDown` | Previous / next track |
+| hold `B` + right stick up / down | `[` `]` | Volume |
+| hold `A` on a song | hold `Enter` | Add it to the queue |
+| hold `B` | hold Left arrow | Back to the game's radio menu |
 
-Each time the menu opens the highlight is on the now-playing card, so a quick `X` always pauses.
-`LT` from there walks into the chips above the cover (Devices, Repeat, Shuffle); `X` flips the one you
-are on, or opens the devices.
+`Home` on the keyboard opens and closes the panel without the radio menu.
 
-**The panel kept open.** Walking a library with the triggers in one line is slow. Pull `LT` and `RT`
-together while the menu is held open (keyboard: `Delete`) and let go of everything: the game's radio menu
-closes and the panel stays. Then:
-
-| Pad | Keyboard | Does |
-| --- | --- | --- |
-| D-pad | arrows | Move up, down, left, right (hold to keep moving). Above the first row is the row of kinds: left and right change the kind there |
-| `A` | `Enter` | Open or play what is highlighted; on the now-playing card: pause |
-| `B` | `Backspace` | Back; with nothing left to go back from: close the panel |
-| hold `A` + D-pad left / right | `PageUp` `PageDown` | Previous / next track |
-| hold `B` + D-pad up / down | `[` `]` | Volume |
-| hold `A` on a song | | Add it to the queue |
-
-The D-pad, `A` and `B` are kept from the game meanwhile; the triggers, the sticks and the other buttons
-are not, so the car is driven on. The panel also closes when you tune away, leave the car or open the
-pause menu, and by itself after a while without a press: Settings, "Stay open" (Off, 10 s, 20 s, 40 s,
-Until closed). Tried in the game with the keyboard's keys; on a pad it waits for its first try.
+While you are in the panel the game's radio menu stays open, with the world slowed behind it, until you leave
+the panel. The D-pad, the right stick, `A`, `B`, `X` and `Y` are kept from the game meanwhile; the triggers
+and the left stick are not. Opened with a keyboard, the panel goes by itself a moment after you picked
+something to play, after 10 seconds without a press (Settings, "Closes by itself": 5 s, 10 s, 20 s, Until closed), and when
+you tune away, leave the car or open the pause menu.
 
 With the menu closed the keyboard still works while the station is on: `P` pauses, `,` `.` move ten
 seconds, and `End` tunes the car you sit in to the station without the menu. Every key can be changed in
@@ -270,7 +281,7 @@ seconds, and `End` tunes the car you sit in to the station without the menu. Eve
 
   It talks to the game through VISE, and VISE also runs on CNF-Larp, DILIH, Jaxe, Sousa, LARPSLOP,
   ReVIctory, Vesper and VIctory, so it may well work there, but nobody has tried it: if you do, an
-  [issue](https://github.com/MenfaMAN/gta-vi-spotify-radio/issues) saying how it went is welcome. On a runner other than
+  [issue](https://github.com/MenfaMAN/auxvi/issues) saying how it went is welcome. On a runner other than
   VODKA use the zip, not the set-up program (it only knows VODKA's folder): the loader and the
   `plugins` folder go beside the runner's engine program: on LarpCity `Larp\bin` (beside
   `larp.exe`), on larp-more-better and Clancy the `bin` folder (beside `larp.exe`, `clancy.exe`),
@@ -347,8 +358,8 @@ lyrics of songs.
 Instead of the download. With the game closed:
 
 ```
-git clone https://github.com/MenfaMAN/gta-vi-spotify-radio
-cd gta-vi-spotify-radio
+git clone https://github.com/MenfaMAN/auxvi
+cd auxvi
 python tools/setup.py --app "D:/Games/VODKA/app"
 ```
 
@@ -395,8 +406,8 @@ with the loader's overlay on, frame generation goes off.
 - **Subtitles.** Written to the game's own subtitle store on the script thread, timed by where Spotify
   says the episode is and by how much sound the game still holds.
 - **The pad.** Read directly through XInput every frame; chords do not depend on which button lands
-  first. The panel only shows while the game itself takes the button for its radio, so it stays away
-  in a garage or a shop.
+  first. When the panel shows and what each press does is one state machine without the game in it
+  (`stay.rs`); its tests replay a drive press by press.
 
 `target/release/uishot.exe demo <covers folder> <backdrop.png> <out folder>` renders the panel to PNG
 files without the game, which is how the layout was worked on. `tools/mkdemolib.py` is how the demo

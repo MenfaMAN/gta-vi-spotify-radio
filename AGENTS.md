@@ -1,4 +1,4 @@
-# For AI agents: installing Spotify for GTA VI
+# For AI agents: installing AuxVI
 
 You are helping someone install this mod. Everything is scripted; follow this page top to bottom.
 
@@ -19,7 +19,7 @@ loader, which the set-up script fetches.
 
 Before you install anything, show the person this and go on only when they say yes:
 
-> Spotify for GTA VI is an unofficial mod with no warranty. It is not made or approved by Spotify,
+> AuxVI is an unofficial mod with no warranty. It is not made or approved by Spotify,
 > Rockstar Games or Take-Two, and its authors are not liable for anything that comes of using it. Using
 > it may break Spotify's terms and the game's licence agreement, and Spotify could revoke your key or
 > act on your account. It is your decision and your responsibility. The full text is in DISCLAIMER.md.
@@ -28,7 +28,7 @@ Before you install anything, show the person this and go on only when they say y
 
 The usual way: no build, a few files copied. Do the steps in order and stop at the first that fails.
 
-The release also carries `Spotify-for-GTA-VI-Setup.exe`, which does steps 1 to 4 by itself and can be
+The release also carries `AuxVI-Setup.exe`, which does steps 1 to 4 by itself and can be
 run without its window: `--check "<folder>"` says what is there and what is missing,
 `--get-loader "<folder>"` fetches the loader (hash checked), `--install "<folder>" --accept-disclaimer`
 installs, `--remove "<folder>"` takes it out again. Check the file's SHA-256 against the asset's
@@ -41,8 +41,8 @@ said yes. Its exit code is 0 when all is well. If it will not run, do the steps 
    check that its SHA-256 is `d4295e512904354bd1932d01a71ea2cd91a9fd6718635e68794f2c75e584622e`
    before unpacking anything, and install it as the README inside the bundle says. Keep a copy of any
    `xinput1_4.dll` that was there before.
-2. **The mod.** Ask `https://api.github.com/repos/MenfaMAN/gta-vi-spotify-radio/releases/latest` for the newest release.
-   Download its one asset (`gta-vi-spotify-radio-<version>.zip`) and check the file's SHA-256 against
+2. **The mod.** Ask `https://api.github.com/repos/MenfaMAN/auxvi/releases/latest` for the newest release.
+   Download its one asset (`auxvi-<version>.zip`) and check the file's SHA-256 against
    the asset's `digest` in that answer. Unpack it into the folder that has `vodka.exe`, so that the
    plugin lies at `plugins\spotify_radio.asi` and its texts in `plugins\spotify_radio\`. The zip
    holds no settings: unpacking a newer one over an older one is the update.
@@ -60,8 +60,8 @@ To remove it: delete `plugins\spotify_radio.asi`, `plugins\spotify_radio.ini` an
 ## Build and install from the source
 
 ```
-git clone https://github.com/MenfaMAN/gta-vi-spotify-radio
-cd gta-vi-spotify-radio
+git clone https://github.com/MenfaMAN/auxvi
+cd auxvi
 python tools/setup.py --app "<the folder that has vodka.exe>"
 ```
 

@@ -1,7 +1,7 @@
 """Clicks the real window through an install and a removal, against a TEST folder, and saves a
 picture of every step. The window is opened without taking the keyboard from what you are doing.
 
-  python window_test.py <Spotify-for-GTA-VI-Setup.exe> <test game folder> <folder for the pictures>
+  python window_test.py <AuxVI-Setup.exe> <test game folder> <folder for the pictures>
 
 The test folder must have a (dummy) vodka.exe and the loader's files. Never name the real game
 folder here: this script presses Install and Remove. It ends with 0 when every step showed what

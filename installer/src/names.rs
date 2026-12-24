@@ -1,7 +1,9 @@
 //! The names of the files and folders the mod uses inside the game folder.
 
 /// The mod's name as people see it.
-pub const TITLE: &str = "Spotify for GTA VI";
+pub const TITLE: &str = "AuxVI";
+/// What it was called up to 0.4.0: an older copy still says so in its INSTALL.txt.
+pub const FORMER_TITLE: &str = "Spotify for GTA VI";
 /// The game's program. The folder that has it is the game folder.
 pub const GAME_EXE: &str = "vodka.exe";
 /// The plugin file.

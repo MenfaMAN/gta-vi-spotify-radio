@@ -1,6 +1,7 @@
 pub mod action;
 pub mod phone;
 mod block;
+pub mod ears;
 mod hash;
 mod info;
 mod memory;
@@ -72,9 +73,9 @@ fn called_by_game<R>(run: impl FnOnce() -> R) -> R {
 }
 
 pub use hash::name_hash;
-pub use radio::{Listing, Radio, describe};
+pub use radio::{Heard, Listing, Radio, describe, on_headphones};
 pub use sound::Source;
-pub use tune::tune_in;
+pub use tune::{carried_on, tune_headphones, tune_in, tune_vehicle};
 // For `rest`: the game's pictures of ours made small while nothing of ours is drawn, and how long
 // handing pictures over has taken so far.
 pub use sprite::{rest as rest_picture, tidy as tidy_pictures};

@@ -135,7 +135,7 @@ pub(super) fn page(glass: &mut Glass, app: &App, library: &Library, player: &Vie
     let fresh = glass.covers_due();
     // Asked every frame while Search is in view: this is what sends the words off once the typing rests.
     let found = (app.section == SEARCH && app.player.is_none()).then(|| app.search.found(library));
-    let stamp = format!("app {} {focus:?} {} {} {} {} {} {} {} {} {:?} {tuned} {said} {:?} {} {:?} {}", app.stamp(), library.version(), library.connected(), player.version, now.uri, now.title, now.paused, now.shuffle, now.cover, now.app, look.accent, app.search.version(), found.as_ref().map(|(_, state)| state), around.playing);
+    let stamp = format!("app {} {} {focus:?} {} {} {} {} {} {} {} {} {:?} {tuned} {said} {:?} {} {:?} {}", crate::larp::on_headphones(), app.stamp(), library.version(), library.connected(), player.version, now.uri, now.title, now.paused, now.shuffle, now.cover, now.app, look.accent, app.search.version(), found.as_ref().map(|(_, state)| state), around.playing);
     if stamp != glass.painted_for || fresh {
         glass.painted_for = stamp;
         let Glass { fonts, covers, layers, .. } = glass;
@@ -943,8 +943,12 @@ fn paint_detail(ink: &mut Ink, detail: &Detail, listing: &Listing, now: &Now, fo
 
 /// Where what plays is heard, in a line.
 fn playing_on(around: &Around, now: &Now, tuned: bool) -> String {
+    let headphones = tuned && crate::larp::on_headphones();
     if let Some(name) = &around.player.elsewhere {
         return format!("Playing on {name}");
+    }
+    if headphones && now.app == soloist::App::NotUsed {
+        return "Playing on your headphones".to_string();
     }
     if let Some(device) = around.player.devices.iter().find(|device| device.active) {
         return format!("Playing on {}", device.name);
@@ -952,7 +956,7 @@ fn playing_on(around: &Around, now: &Now, tuned: bool) -> String {
     match now.app {
         soloist::App::Open | soloist::App::Closed => "From the Spotify app on this PC".to_string(),
         soloist::App::NotUsed if tuned => "Playing on the car radio".to_string(),
-        soloist::App::NotUsed => "Tune the car radio to hear it".to_string(),
+        soloist::App::NotUsed => "Press play to hear it".to_string(),
     }
 }
 
@@ -1087,6 +1091,14 @@ fn paint_queue(ink: &mut Ink, player: &View, on: usize) {
 mod tests {
     use super::super::PARTS_SIZE;
     use super::*;
+
+    #[test]
+    fn what_is_said_to_a_listener_with_nothing_to_hear_it_on_fits_the_phone_whole() {
+        let fonts = Fonts::load().expect("a font");
+        for said in [crate::car::NO_HEADPHONES, crate::car::NO_RADIO, crate::car::PUTTING_ON, crate::car::PUT_THEM_ON, crate::car::NOT_TUNED] {
+            assert_eq!(fonts.fit(Face::Bold, UNDER, &clean(said), (W - 80) as f32), said);
+        }
+    }
 
     #[test]
     fn every_part_of_a_page_has_its_room() {

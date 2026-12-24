@@ -21,7 +21,7 @@ BUNDLE_SHA256 = "d4295e512904354bd1932d01a71ea2cd91a9fd6718635e68794f2c75e584622
 PLUGIN = HERE / "target" / "release" / "spotify_radio.dll"
 
 
-NOTICE = """NOTE: Spotify for GTA VI is an unofficial mod with no warranty. It is not made or approved by Spotify,
+NOTICE = """NOTE: AuxVI is an unofficial mod with no warranty. It is not made or approved by Spotify,
 NOTE: Rockstar Games or Take-Two, and its authors are not liable for anything that comes of using it.
 NOTE: Using it may break Spotify's terms and the game's licence agreement; what happens to your Spotify
 NOTE: account and your copy of the game is your own responsibility. Read DISCLAIMER.md: going on with
