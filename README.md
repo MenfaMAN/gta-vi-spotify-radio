@@ -266,12 +266,13 @@ seconds, and `End` tunes the car you sit in to the station without the menu. Eve
 - **GTA VI, Xbox Series build 1.0.2.1, running on PC.** The game is not part of this project and is
   not provided or linked here. The plugin checks the game's code when it starts and switches itself
   off on any other build.
-- **Which runner.** Made on **VODKA**. Tried in the game on these, and only what the row says was
-  seen there:
+- **Which runner.** AuxVI is not tied to one: it runs under the VISE loader. Tried in the game on
+  these, and only what the row says was seen there. None of them is part of this project or linked
+  here; take care with copies under a known name from places you do not know.
 
   | Runner | Seen in the game |
   |---|---|
-  | **VODKA** | Everything on this page. |
+  | **VODKA** | Everything on this page; AuxVI is made on it. Its developer ended VODKA on 24 December 2026. AuxVI needs nothing from its servers and still supports a copy you already have. |
   | **LarpCity** 1.3.1 | The station on the radio, the Spotify app's sound in the car, the panel under the radio menu, next track. Not tried there: the controller, your own library (the connected way), lyrics, frame generation. |
   | **Vice Mods VI** (vicemods6.com's app, which starts VODKA with its own VISE Menu) | The same four, with DLSS frame generation still running, and the app's volume given back when the game is closed. Not tried there: the controller, your own library, lyrics. |
   | **victory-bogdy** 2.5.0 | The same four, with DLSS frame generation still running (seen with the build before 0.3.0). Its engine loads its own ViceHook first, so the plugin's lines are in `mods\ViceHook.log`. Not tried there: the controller, your own library, lyrics. |
