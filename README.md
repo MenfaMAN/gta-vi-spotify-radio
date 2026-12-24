@@ -174,12 +174,10 @@ Or do it yourself: [Install](#install) above is a zip to unpack, and
 
 | | |
 | --- | --- |
-| ![Your Spotify playlists in the GTA VI radio menu](docs/media/library.jpg) | ![The Spotify settings page in the radio menu](docs/media/settings.jpg) |
-| Your playlists | Settings and the account set-up, in the game |
-| ![A Spotify playlist opened in GTA VI](docs/media/playlist.jpg) | ![Spotify albums in the GTA VI radio menu](docs/media/albums.jpg) |
-| A playlist, opened | Your albums |
-| ![Spotify podcasts in GTA VI](docs/media/podcasts.jpg) | ![Episodes of a podcast](docs/media/podcast.jpg) |
-| Your podcasts | A podcast's episodes, with what you have heard |
+| ![Your Spotify playlists as covers in the GTA VI radio menu](docs/media/covers.jpg) | ![A Spotify playlist opened in GTA VI](docs/media/playlist.jpg) |
+| Your playlists as covers | A playlist, opened |
+| ![Lucia with earbuds in, a line of the song on the subtitle line](docs/media/headphones.jpg) | ![The Spotify app on the phone in GTA VI](docs/media/phone.jpg) |
+| On foot, through the game's headphones | The phone app (off as it comes) |
 
 ![The lyrics of the song that plays, on the game's own subtitle line](docs/media/lyrics.jpg)
 
