@@ -16,6 +16,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230c0b10'/%3E%3Ccircle cx='16' cy='16' r='8' fill='none' stroke='%23ff6eb4' stroke-width='3'/%3E%3Ccircle cx='16' cy='16' r='2.5' fill='%23ff6eb4'/%3E%3C/svg%3E">
 <script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "AuxVI", "alternateName": "Spotify for GTA VI", "applicationCategory": "GameApplication", "operatingSystem": "Windows", "description": "A free, open-source PC mod that puts your Spotify library in GTA VI's radio menu.", "url": "https://menfaman.github.io/auxvi/", "downloadUrl": "https://github.com/MenfaMAN/auxvi/releases/latest", "image": "https://raw.githubusercontent.com/MenfaMAN/auxvi/main/docs/media/banner.jpg", "license": "https://www.gnu.org/licenses/agpl-3.0.html", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}}</script>
 <script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "How do I play Spotify in GTA 6 on PC?", "acceptedAnswer": {"@type": "Answer", "text": "Install the VISE loader and AuxVI, open the Spotify app, start the game, get in a car and pick the Spotify station in the radio menu. What the app plays comes out of the car radio. Nothing else has to be set up for that."}}, {"@type": "Question", "name": "Can I pick my own playlists inside the game?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Connect your account once in the panel's Settings. Then your playlists, albums, podcasts and search are in the radio menu, with covers. That way needs Spotify Premium."}}, {"@type": "Question", "name": "Do I need Spotify Premium?", "acceptedAnswer": {"@type": "Answer", "text": "Only for your library inside the game. Without it the station plays what the Spotify app on your PC plays."}}, {"@type": "Question", "name": "Which versions of GTA VI does it work with?", "acceptedAnswer": {"@type": "Answer", "text": "The Xbox Series build 1.0.2.1 running on PC with the VISE loader. It was tried on LarpCity, larp-more-better, Clancy, Tequila, victory-bogdy and VODKA; the README says what was seen on each."}}, {"@type": "Question", "name": "Can I save a song I hear on the game's radio?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Hold the radio menu and press X on one of the game's own stations: the song goes to your Liked Songs on Spotify, when Spotify has it."}}, {"@type": "Question", "name": "Does it work on foot?", "acceptedAnswer": {"@type": "Answer", "text": "Yes, through the headphones or earbuds the game sells in its electronics shops."}}, {"@type": "Question", "name": "Does it turn off DLSS frame generation?", "acceptedAnswer": {"@type": "Answer", "text": "No. Nothing is drawn over the game from outside, so frame generation keeps running."}}, {"@type": "Question", "name": "Is it free?", "acceptedAnswer": {"@type": "Answer", "text": "Yes, free and open source under the AGPL-3.0 licence. It is unofficial and not made by Spotify, Rockstar Games or Take-Two."}}]}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "VideoObject", "name": "Your Spotify inside GTA 6, from the car to the street", "description": "AuxVI, a free PC mod: pick a song in GTA VI's radio menu, get out of the car, and carry on listening on the in-game phone.", "thumbnailUrl": "https://i.ytimg.com/vi/lCdJ6ocgB2Q/maxresdefault.jpg", "uploadDate": "2026-12-25T14:02:00Z", "duration": "PT1M4S", "embedUrl": "https://www.youtube.com/embed/lCdJ6ocgB2Q", "contentUrl": "https://youtu.be/lCdJ6ocgB2Q"}</script>
 <style>
   .faq details { border-top: 1px solid var(--line); padding: 16px 0; }
   .faq summary { cursor: pointer; font-weight: 600; font-size: 18px; }
@@ -86,6 +87,12 @@
   .clip { padding-bottom: clamp(48px, 8vw, 110px); }
   .clip video { width: 100%; aspect-ratio: 16 / 9; background: #000; }
   .clip p { margin-top: 14px; font-size: 14.5px; }
+  /* the film: a picture until it is pressed, then YouTube's player in its place */
+  .open .shot.film { width: 100%; aspect-ratio: 16 / 9; }
+  .film a { position: relative; display: block; height: 100%; color: #fff; text-decoration: none; }
+  .film img, .film iframe { display: block; width: 100%; height: 100%; border: 0; object-fit: cover; }
+  .film span { position: absolute; left: 14px; bottom: 14px; padding: 6px 12px; border-radius: 999px; background: rgba(12, 11, 16, 0.78); font-size: 14px; font-weight: 600; }
+  .film a:hover span, .film a:focus-visible span { background: var(--accent); color: var(--on-accent); }
 
   /* what it does: a picture and its words, side by side */
   .part { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: var(--gap); align-items: center; padding: clamp(36px, 6vw, 84px) 0; border-top: 1px solid var(--line); }
@@ -192,17 +199,15 @@
       </div>
       <p class="needs">For GTA VI build 1.0.2.1 on PC with the VISE loader, on Windows. Unofficial and at your own risk: read the <a href="#disclaimer">disclaimer</a> first.</p>
     </div>
-    <a class="shot" href="media/home.jpg"><img src="media/home.jpg" width="1920" height="1080" alt="The Spotify panel under GTA VI's radio menu, on its Home page: tiles of what was played lately and shelves of playlists"></a>
+    <div class="shot film" id="film">
+      <a href="https://youtu.be/lCdJ6ocgB2Q"><img src="media/film.jpg" width="1280" height="720" alt="The film: a sports car on a neon street in GTA VI at night, and the Spotify app on the phone in the game"><span>Watch the film, with sound (1:04)</span></a>
+    </div>
   </div>
 </section>
 
 <section class="clip wrap">
-  <div class="shot">
-    <video controls muted playsinline preload="none" poster="media/home.jpg" width="1280" height="720">
-      <source src="media/demo.mp4" type="video/mp4">
-    </video>
-  </div>
-  <p class="dim">From the car to the street: pick a playlist while driving, then listen on foot. Shown without sound here. The library in it is the demo one.</p>
+  <a class="shot" style="display: block" href="media/home.jpg"><img src="media/home.jpg" width="1920" height="1080" alt="The Spotify panel under GTA VI's radio menu, on its Home page: tiles of what was played lately and shelves of playlists"></a>
+  <p class="dim">The panel under the radio menu, with your covers. Library in the pictures and the film: the demo one. Shorter clips: <a href="https://youtube.com/shorts/iV1wqjd-Dho">the film upright</a>, <a href="https://youtube.com/shorts/YO6rfU5Qx7M">saving a song from the radio</a>.</p>
 </section>
 
 <div id="what" class="wrap">
@@ -399,6 +404,17 @@
 </footer>
 
 <script>
+  // The film: YouTube's player is loaded only when it is asked for; without this the link opens YouTube.
+  document.querySelector("#film a").addEventListener("click", function (event) {
+    event.preventDefault();
+    var player = document.createElement("iframe");
+    player.title = "The film: Spotify inside GTA VI";
+    player.referrerPolicy = "strict-origin-when-cross-origin";
+    player.allow = "autoplay; encrypted-media; fullscreen; picture-in-picture";
+    player.allowFullscreen = true;
+    player.src = "https://www.youtube-nocookie.com/embed/lCdJ6ocgB2Q?autoplay=1&rel=0&playsinline=1";
+    this.replaceWith(player);
+  });
   // The Copy button of the prompt.
   document.getElementById("copy").addEventListener("click", function () {
     var text = document.getElementById("prompt").textContent;

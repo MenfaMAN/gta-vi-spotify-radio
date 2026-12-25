@@ -8,13 +8,15 @@ and keep driving. A free, open-source mod for the PC version.**
 
 **[Website](https://menfaman.github.io/auxvi/)** · **[Download](https://github.com/MenfaMAN/auxvi/releases/latest)** · [Install](#install) · [What you get](#what-you-get) · [Controls](#controls)
 
-**[Watch the film (36 s)](https://youtu.be/XpLhEGxYDTk)** · [Saving a song from the radio (12 s)](https://youtube.com/shorts/YO6rfU5Qx7M)
+**[Watch the film (1:04)](https://youtu.be/lCdJ6ocgB2Q)** · [Short](https://youtube.com/shorts/iV1wqjd-Dho) · [Saving a song from the radio (12 s)](https://youtube.com/shorts/YO6rfU5Qx7M)
 
-![AuxVI: your Spotify library with covers, under GTA VI's radio menu](docs/media/home.jpg)
+[![Watch the film: Spotify in GTA VI, in the car and on the in-game phone](docs/media/film.jpg)](https://youtu.be/lCdJ6ocgB2Q)
 
 Most Spotify mods add a station that plays whatever the desktop app is playing: to change the playlist you
 leave the game. **AuxVI puts the library itself in the radio menu.** Hold D-pad Left on the Spotify station
 and your playlists, albums, podcasts and search open right under the radio bar.
+
+![AuxVI: your Spotify library with covers, under GTA VI's radio menu](docs/media/home.jpg)
 
 - **Browse while you drive.** Home, Search, Playlists, Podcasts and Albums as covers. Hold D-pad Left, move
   with the right stick, `A` plays. The triggers stay the car's.
