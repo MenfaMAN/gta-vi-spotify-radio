@@ -172,7 +172,7 @@ fn sounds(facts: &Facts, device: &str) -> Line {
         Sounds::Elsewhere(other) => (State::ToDo, "Playing somewhere else", format!("Spotify plays on {other}. Open Devices, at the top left, and pick {device}.")),
         Sounds::Waiting => (State::NotKnown, NOT_KNOWN, "Listening for it. One moment.".to_string()),
         Sounds::NotAsked => (State::ToDo, "Not heard in the game", "Switch the radio on, or press play with your headphones, on this station.".to_string()),
-        Sounds::Silent => (State::ToDo, "Only silence", "No sound comes from the player. Try the next song. If this stays red, restart the game.".to_string()),
+        Sounds::Silent => (State::ToDo, "Only silence", "No sound comes from the player. If the Spotify app's own volume is at 0, turn it up. Else try the next song, then restart the game.".to_string()),
     };
     line("Sound", state, value, about)
 }

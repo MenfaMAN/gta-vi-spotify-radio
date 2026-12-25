@@ -95,8 +95,9 @@ spotify_device = GTA VI car radio
 spotify_start =
 # Spotify's own volume of the car, 0 to 100.
 spotify_volume = 100
-# Decibels on top of the station, -20 to 10, until a boost is set on the Settings page.
-spotify_gain = 3
+# Decibels on top of the station, -20 to 10, until a boost is set on the Settings page. (3 counts as
+# not set: earlier versions wrote it here by themselves.)
+spotify_gain = 6
 # Whether other radios near you play the station too (your car when you step out of it, a car going by),
 # as they do the game's own stations: yes or no.
 other_radios = yes

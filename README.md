@@ -537,6 +537,9 @@ The short of [DISCLAIMER.md](DISCLAIMER.md), which is the one that counts:
 
 ## Good to know
 
+- **Too quiet?** Get 0.8.1 or later. It is louder as it comes, and the volume slider in the Spotify app no longer
+  matters: the plugin notices how far it is down and makes up for it, within about ten seconds the first time and from
+  the first sound after that. Below 20% it stays quieter, and at 0 nothing comes. For more, raise **Volume boost** in the panel's Settings, up to +9 dB.
 - **It is tied to one game build.** A game update means finding the game's internals again.
 - **Spotify.** This is not a Spotify product. Spotify's developer terms do not allow moving its audio
   into another program or building a player like this one, so using it with your account is your own

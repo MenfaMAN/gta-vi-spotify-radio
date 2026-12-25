@@ -36,6 +36,7 @@ use windows::Win32::System::JobObjects::{IsProcessInJob, JOB_OBJECT_LIMIT_BREAKA
 use windows::Win32::System::Threading::{GetCurrentProcess, INFINITE, OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
 
 use crate::audio::{CHANNELS, RATE};
+use crate::even::Evener;
 use crate::soloist::{App, Now};
 use crate::tap::{self, DOWN, Flow, Held, Level, QUIET};
 use crate::{kept, ytmusic};
@@ -246,6 +247,19 @@ pub fn processes() -> Vec<(u32, u32, String)> {
         let _ = CloseHandle(snapshot);
     }
     all
+}
+
+/// How much another the app's slider has to be, in dB, to be written down; and how far down to be told of: songs
+/// differ by a few themselves.
+const SLIDER_STEP: f32 = 1.0;
+const SLIDER_TOLD: f32 = 6.0;
+
+fn write_slider(quieter: f32) -> String {
+    format!("# How much quieter than usual this program plays, in decibels: its own volume slider is down.\r\n# The car radio makes up for it.\r\nquieter = {quieter:.1}\r\n")
+}
+
+fn read_slider(text: &str) -> Option<f32> {
+    text.lines().filter_map(|line| line.split_once('=')).find(|(name, _)| name.trim() == "quieter").and_then(|(_, value)| value.trim().parse().ok())
 }
 
 /// The note of the app's volume as it is written to its file, with the id of the program that owes it (this one).
@@ -983,13 +997,29 @@ impl Desktop {
         if wasapi::initialize_mta().ok().is_err() {
             return self.say("Spotify: no COM on the capture thread, no sound");
         }
+        let mut kept = std::fs::read_to_string(self.slider_file()).ok().and_then(|text| read_slider(&text));
+        let mut evener = Evener::new(kept);
+        let mut out: Vec<i16> = Vec::new();
         while !stop.load(Ordering::SeqCst) {
             let pid = self.tapped.load(Ordering::SeqCst);
             if pid != 0 {
                 let keep = || !stop.load(Ordering::SeqCst) && self.tapped.load(Ordering::SeqCst) == pid;
-                let taken = tap::capture(pid, &|line| self.say(line), &keep, &|| self.gain(), &mut |samples| {
+                let taken = tap::capture(pid, &|line| self.say(line), &keep, &|| self.to_full(), &mut |samples| {
+                    // Until it is safe to take it is at a level that is not known: neither heard nor gone by.
+                    let taking = self.inner().taking;
+                    if taking {
+                        evener.even(samples);
+                    }
                     let mut inner = self.inner();
-                    if inner.taking { inner.sound.take(samples) } else { inner.sound.clear() }
+                    if taking && inner.taking {
+                        // The station's own volume comes after the evening, which would undo it.
+                        tap::whole(samples, inner.volume as f32 / 100.0, &mut out);
+                        inner.sound.take(&out);
+                    } else {
+                        inner.sound.clear();
+                    }
+                    drop(inner);
+                    self.keep_slider(evener.found(), &mut kept);
                 });
                 if let Err(error) = taken {
                     self.say(&format!("Spotify: the capture stopped: {error}"));
@@ -1000,10 +1030,27 @@ impl Desktop {
         }
     }
 
-    /// What the capture is multiplied with: back to full level, then the station's own volume.
-    fn gain(&self) -> f32 {
-        let session = f32::from_bits(self.session.load(Ordering::Relaxed)).max(QUIET / 10.0);
-        self.inner().volume as f32 / 100.0 / session
+    /// What the capture is multiplied with to be at the level the app gave it to Windows.
+    fn to_full(&self) -> f32 {
+        1.0 / f32::from_bits(self.session.load(Ordering::Relaxed)).max(QUIET / 10.0)
+    }
+
+    /// Where it is kept how far the app's own slider was down.
+    fn slider_file(&self) -> PathBuf {
+        self.note.with_file_name(if self.program == Program::Spotify { "spotify-app-slider.txt" } else { "ytmusic-slider.txt" })
+    }
+
+    /// Writes down how far the app's own slider is down when that is another than the one `kept`, so that the
+    /// next game starts with it.
+    fn keep_slider(&self, found: Option<f32>, kept: &mut Option<f32>) {
+        let Some(found) = found.filter(|found| kept.is_none_or(|kept| (kept - found).abs() >= SLIDER_STEP)) else {
+            return;
+        };
+        if found >= SLIDER_TOLD || kept.is_some_and(|kept| kept >= SLIDER_TOLD) {
+            self.say(&format!("Spotify: the Spotify app plays {found:.0} dB quieter than songs usually are (its own volume slider?): made up for on the radio"));
+        }
+        *kept = Some(found);
+        let _ = std::fs::write(self.slider_file(), write_slider(found));
     }
 
     /// One round of looking after the app.

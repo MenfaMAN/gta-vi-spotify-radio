@@ -427,7 +427,11 @@ impl Soloist {
     fn capture_of(&self, pid: u32, stop: &AtomicBool) -> Result<(), Box<dyn std::error::Error>> {
         let keep = || !stop.load(Ordering::SeqCst) && self.pid.load(Ordering::SeqCst) == pid;
         let gain = || f32::from_bits(self.gain.load(Ordering::Relaxed));
-        tap::capture(pid, &self.log, &keep, &gain, &mut |samples| self.inner().sound.take(samples))
+        let mut out: Vec<i16> = Vec::new();
+        tap::capture(pid, &self.log, &keep, &gain, &mut |samples| {
+            tap::whole(samples, 1.0, &mut out);
+            self.inner().sound.take(&out);
+        })
     }
 
     /// One life of the child: started, linked, served until `stop` (Ok) or until it fails (Err, with why).

@@ -18,6 +18,7 @@ pub mod covers;
 pub mod cues;
 pub mod demo;
 pub mod desktop;
+pub mod even;
 pub mod glass;
 pub mod inside;
 pub mod library;

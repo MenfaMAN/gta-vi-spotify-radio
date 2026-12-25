@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use crate::glass::{Pane, Place};
 use crate::keys;
+use crate::prefs::{BOOST, OLD_BOOST};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
@@ -161,7 +162,7 @@ impl Default for Config {
             spotify_device: "GTA VI car radio".into(),
             spotify_start: String::new(),
             spotify_volume: 100,
-            spotify_gain: 3.0,
+            spotify_gain: BOOST,
             other_radios: true,
             spotify_logo: PathBuf::new(),
             demo: false,
@@ -271,7 +272,8 @@ impl Config {
             format!("spotify_start = {}", self.spotify_start),
             "# Spotify's own volume of the car, 0 to 100.".to_string(),
             format!("spotify_volume = {}", self.spotify_volume),
-            "# Decibels on top of the station, -20 to 10, until a boost is set on the Settings page.".to_string(),
+            "# Decibels on top of the station, -20 to 10, until a boost is set on the Settings page. (3 counts as".to_string(),
+            "# not set: earlier versions wrote it here by themselves.)".to_string(),
             format!("spotify_gain = {}", self.spotify_gain),
             "# Whether other radios near you play the station too (your car when you step out of it, a car".to_string(),
             "# going by), as they do the game's own stations: yes or no.".to_string(),
@@ -361,7 +363,7 @@ fn parse(text: &str) -> (Config, Vec<String>) {
             "spotify_folder" => config.spotify_folder = PathBuf::from(value),
             "spotify_start" => config.spotify_start = value.to_string(),
             "spotify_volume" => config.spotify_volume = value.parse().ok().map_or(config.spotify_volume, |volume: u32| volume.min(100)),
-            "spotify_gain" => config.spotify_gain = value.parse().ok().map_or(config.spotify_gain, |gain: f32| gain.clamp(-20.0, 10.0)),
+            "spotify_gain" => config.spotify_gain = value.parse().ok().filter(|gain| *gain != OLD_BOOST).map_or(config.spotify_gain, |gain: f32| gain.clamp(-20.0, 10.0)),
             "spotify_logo" => config.spotify_logo = PathBuf::from(value),
             "spotify_app" => config.spotify_app = unless_no,
             "source" => match crate::prefs::source(value) {
@@ -436,6 +438,8 @@ mod tests {
         let config = Config { play_pause: keys::SPACE, volume: -3.5, subtitles: false, subtitles_folder: "D:\\Subtitles".into(), debug: true, speaker: "Host".into(), speaker_always: false, speaker_color: "TEAL".into(), spotify: false, spotify_folder: "F:\\Soloist".into(), spotify_volume: 60, spotify_gain: -2.5, other_radios: false, spotify_logo: "D:\\Art\\mine.png".into(), demo: true, demo_sound: true, spotify_app: false, source: 1, phone: false, phone_car: Place { x: 0.7, y: 0.5, w: 0.2, h: 0.6, turn: -2.5 }, phone_foot: Place { turn: 12.0, ..Place::FOOT }, phone_card: true, phone_track: false, phone_pane: Pane { middle: [0.0, 0.004, 0.01], right: [0.035, 0.0, 0.0], up: [0.0, 0.0, 0.07] }, ..Config::default() };
         assert_eq!(parse(&config.write()), (config, Vec::new()));
         assert_eq!(parse(&Config::default().write()), (Config::default(), Vec::new()));
+        let gain = |text: &str| parse(text).0.spotify_gain;
+        assert_eq!((gain(""), gain("spotify_gain = 3"), gain("spotify_gain = 0"), gain("spotify_gain = 40")), (6.0, 6.0, 0.0, 10.0));
     }
 
     #[test]

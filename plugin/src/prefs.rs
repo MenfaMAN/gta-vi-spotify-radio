@@ -7,6 +7,10 @@ pub type Color = [u8; 4];
 
 /// Decibels the station is louder than the game's own level.
 pub const BOOSTS: [(&str, f32); 4] = [("Off", 0.0), ("+3 dB", 3.0), ("+6 dB", 6.0), ("+9 dB", 9.0)];
+/// What the boost is until the listener sets one.
+pub const BOOST: f32 = 6.0;
+/// What it was up to 0.8.0, which wrote it into both files by itself: found there, it was nobody's wish.
+pub const OLD_BOOST: f32 = 3.0;
 /// How much of the game shows through the panel: the name, and how solid its ground is (of 255).
 pub const GLASS: [(&str, u8); 4] = [("Solid", 245), ("Tinted", 205), ("Glass", 150), ("Clear", 100)];
 /// The colour of what is chosen, playing or on.
@@ -73,7 +77,9 @@ impl Prefs {
             match name.trim() {
                 // "on" is what was written before songs had words too: podcasts, as it meant then.
                 "subtitles" => prefs.words = if value.eq_ignore_ascii_case("on") { 0 } else { among(&WORDS.map(|(name, ..)| name)).unwrap_or(prefs.words) },
-                "boost" => prefs.boost = among(&BOOSTS.map(|(name, _)| name)).unwrap_or(prefs.boost),
+                // Its name up to 0.8.0, when any other row set wrote the default with it.
+                "boost" => prefs.boost = among(&BOOSTS.map(|(name, _)| name)).filter(|boost| BOOSTS[*boost].1 != OLD_BOOST).unwrap_or(prefs.boost),
+                "volume_boost" => prefs.boost = among(&BOOSTS.map(|(name, _)| name)).unwrap_or(prefs.boost),
                 "glass" => prefs.glass = among(&GLASS.map(|(name, _)| name)).unwrap_or(prefs.glass),
                 "accent" => prefs.accent = among(&ACCENTS.map(|(name, _)| name)).unwrap_or(prefs.accent),
                 "stay" => prefs.stay = among(&STAYS.map(|(name, _)| name)).unwrap_or(prefs.stay),
@@ -86,7 +92,7 @@ impl Prefs {
 
     pub fn save(&self, file: &Path) -> bool {
         let text = format!(
-            "subtitles = {}\nboost = {}\nglass = {}\naccent = {}\nstay = {}\nsource = {}\n",
+            "subtitles = {}\nvolume_boost = {}\nglass = {}\naccent = {}\nstay = {}\nsource = {}\n",
             WORDS[self.words].0,
             BOOSTS[self.boost].0,
             GLASS[self.glass].0,
@@ -208,6 +214,22 @@ mod tests {
             std::fs::write(&file, text).unwrap();
             assert_eq!(Prefs::load(&file, first).source, is, "{text}");
         }
+        let _ = std::fs::remove_file(&file);
+    }
+
+    #[test]
+    fn the_old_boost_is_not_taken_for_a_wish_but_a_set_one_is() {
+        let first = Prefs::first(true, BOOST);
+        assert_eq!((first.gain(), BOOST), (6.0, 6.0));
+        let file = std::env::temp_dir().join(format!("radio-prefs-boost-{}.txt", std::process::id()));
+        for (text, gain) in [("boost = +3 dB\n", 6.0), ("boost = Off\n", 0.0), ("boost = +9 dB\n", 9.0), ("volume_boost = +3 dB\n", 3.0), ("volume_boost = loud\n", 6.0)] {
+            std::fs::write(&file, text).unwrap();
+            assert_eq!(Prefs::load(&file, first).gain(), gain, "{text}");
+        }
+        // Set back to +3 dB on the page, it stays there.
+        let set = Prefs { boost: 1, ..first };
+        assert!(set.save(&file));
+        assert_eq!(Prefs::load(&file, first), set);
         let _ = std::fs::remove_file(&file);
     }
 

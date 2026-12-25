@@ -182,9 +182,16 @@ pub fn to_i16(sample: f32) -> i16 {
     (sample * 32767.0).clamp(-32768.0, 32767.0) as i16
 }
 
+/// `samples` as the game takes them, at `volume`, in place of what was in `out`.
+pub fn whole(samples: &[f32], volume: f32, out: &mut Vec<i16>) {
+    out.clear();
+    out.extend(samples.iter().map(|sample| to_i16(sample * volume)));
+}
+
 /// Takes what process `pid` and the processes it started play, as 48 kHz stereo, while `keep` says so. On
-/// a thread of its own, with COM started on it. Each lot is multiplied by `gain` and handed to `take`.
-pub fn capture(pid: u32, log: &dyn Fn(&str), keep: &dyn Fn() -> bool, gain: &dyn Fn() -> f32, take: &mut dyn FnMut(&[i16])) -> Result<(), Box<dyn std::error::Error>> {
+/// a thread of its own, with COM started on it. Each lot is multiplied by `gain` and handed to `take`, which
+/// makes of it what the game takes with `whole`.
+pub fn capture(pid: u32, log: &dyn Fn(&str), keep: &dyn Fn() -> bool, gain: &dyn Fn() -> f32, take: &mut dyn FnMut(&mut [f32])) -> Result<(), Box<dyn std::error::Error>> {
     let format = wasapi::WaveFormat::new(32, 32, wasapi::SampleType::Float, RATE as usize, CHANNELS, None);
     let mut client = wasapi::AudioClient::new_application_loopback_client(pid, true)?;
     client.initialize_client(&format, wasapi::Direction::Capture, wasapi::StreamMode::EventsShared { autoconvert: true, buffer_duration_hns: 0 }, None)?;
@@ -192,7 +199,7 @@ pub fn capture(pid: u32, log: &dyn Fn(&str), keep: &dyn Fn() -> bool, gain: &dyn
     let capture = client.get_audiocaptureclient()?;
     let block = CHANNELS * 4;
     let mut buffer = vec![0u8; RATE as usize * block];
-    let mut samples: Vec<i16> = Vec::new();
+    let mut samples: Vec<f32> = Vec::new();
     client.start_stream()?;
     log(&format!("Spotify: taking the sound of process {pid}"));
     while keep() {
@@ -204,10 +211,10 @@ pub fn capture(pid: u32, log: &dyn Fn(&str), keep: &dyn Fn() -> bool, gain: &dyn
             if frames == 0 {
                 break;
             }
-            samples.extend(buffer[..frames as usize * block].chunks_exact(4).map(|sample| to_i16(f32::from_le_bytes([sample[0], sample[1], sample[2], sample[3]]) * gain)));
+            samples.extend(buffer[..frames as usize * block].chunks_exact(4).map(|sample| f32::from_le_bytes([sample[0], sample[1], sample[2], sample[3]]) * gain));
         }
         if !samples.is_empty() {
-            take(&samples);
+            take(&mut samples);
         }
     }
     client.stop_stream()?;
